@@ -28,10 +28,6 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
   const [visibleDemoEmails, setVisibleDemoEmails] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    const allowDemoFetch = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_HINTS === 'true';
-    if (!allowDemoFetch) {
-      return;
-    }
     api
       .getDemoAccounts()
       .then(setDemoAccounts)
@@ -251,7 +247,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
 
         {mode === 'signin' && demoAccounts.length > 0 && (
           <div className="demo-hints-box">
-            <div className="demo-hints-title">Local development demo accounts</div>
+            <div className="demo-hints-title">Demo accounts</div>
             {pinError && <div className="alert alert-danger" style={{ padding: '6px 9px', fontSize: 12 }}>{pinError}</div>}
             <div className="demo-chip-list">
               {demoAccounts.map((acc) => {

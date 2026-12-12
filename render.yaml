@@ -14,9 +14,9 @@ services:
       - key: LOG_LEVEL
         value: INFO
       - key: ALLOW_DEMO_LOGIN_HINTS
-        value: "false"
+        value: "true"
       - key: SEED_DEMO_USERS
-        value: "false"
+        value: "true"
       - key: SEED_SAMPLE_KB
         value: "true"
       - key: ENABLE_GRIDFS_BACKUP

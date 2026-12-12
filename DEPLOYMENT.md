@@ -16,7 +16,7 @@ The repository is already configured for cloud deployment:
   - Log redaction (`backend/app/core/logging.py`) masks credentials inside `mongodb://` and `mongodb+srv://` URIs.
 - **Render backend support (`render.yaml`, `backend/app/core/config.py`, `backend/app/main.py`):**
   - Production startup command binds to `0.0.0.0` using Render's `$PORT`: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
-  - When `APP_ENV=production`, demo login hint endpoints (`/api/auth/demo-accounts`, `/api/auth/demo-accounts/reveal`) are disabled (return `404`), demo user seeding is skipped by default (`SEED_DEMO_USERS=false`), and startup fails fast if `JWT_SECRET_KEY` or `MONGODB_URI` uses placeholder or localhost values.
+  - When `APP_ENV=production`, startup fails fast if `JWT_SECRET_KEY` or `MONGODB_URI` uses placeholder or localhost values. Demo accounts and PIN-gated hints are controlled explicitly via `ALLOW_DEMO_LOGIN_HINTS` and `SEED_DEMO_USERS` (enabled in `render.yaml` for presentation demos; set both to `false` to disable).
   - `CORS_ORIGINS` trims whitespace and trailing slashes to match exact browser origins.
 - **Vercel frontend support (`frontend/vercel.json`, `frontend/src/services/api.ts`, `frontend/.env.example`):**
   - All API requests and document downloads resolve against `VITE_API_BASE_URL` when set, while keeping `/api` proxy support for local development.
@@ -73,8 +73,8 @@ The repository is already configured for cloud deployment:
 | `MONGODB_DB_NAME` | `nexaura_copilot` | Target MongoDB database |
 | `JWT_SECRET_KEY` | `<strong-random-32+-char-secret>` | Secret — generate via Render or `openssl rand -hex 32` |
 | `CORS_ORIGINS` | `https://<your-vercel-domain>.vercel.app` | Exact Vercel URL (update after Vercel deploy if needed) |
-| `ALLOW_DEMO_LOGIN_HINTS` | `false` | Keeps `/api/auth/demo-accounts` disabled |
-| `SEED_DEMO_USERS` | `false` | Prevents seeding public demo passwords in production |
+| `ALLOW_DEMO_LOGIN_HINTS` | `true` (or `false` after demo) | Keeps demo accounts visible on Sign In for presentation |
+| `SEED_DEMO_USERS` | `true` (or `false` after demo) | Seeds the 4 demo role accounts on startup |
 | `SEED_SAMPLE_KB` | `true` | Seeds sample IT runbooks into shared knowledge |
 | `ENABLE_GRIDFS_BACKUP` | `true` | Backs up uploaded documents in MongoDB GridFS |
 | `LLM_PROVIDER` | `auto` (or `groq`, `openai`, `gemini`, `grok`, `deterministic`) | Optional live LLM |

@@ -35,12 +35,25 @@ def test_production_settings_validation_rejects_unsafe_defaults() -> None:
         jwt_secret_key="a-very-strong-production-secret-key-2026",
         mongodb_uri="mongodb+srv://user:pass@cluster0.example.mongodb.net/?retryWrites=true&w=majority",
         cors_origins="https://nexaura-app.vercel.app/",
+        allow_demo_login_hints=False,
+        seed_demo_users=False,
     )
     valid.validate_production_settings()
     assert valid.is_production is True
     assert valid.demo_hints_enabled is False
     assert valid.should_seed_demo_users is False
     assert valid.cors_origin_list == ["https://nexaura-app.vercel.app"]
+
+    demo_enabled = Settings(
+        app_env="production",
+        jwt_secret_key="a-very-strong-production-secret-key-2026",
+        mongodb_uri="mongodb+srv://user:pass@cluster0.example.mongodb.net/?retryWrites=true&w=majority",
+        allow_demo_login_hints=True,
+        seed_demo_users=True,
+    )
+    demo_enabled.validate_production_settings()
+    assert demo_enabled.demo_hints_enabled is True
+    assert demo_enabled.should_seed_demo_users is True
 
 
 def test_mongo_uri_credentials_are_redacted_in_logs() -> None:
@@ -57,7 +70,7 @@ def test_production_disables_demo_hints_and_allows_exact_cors_origin(
     monkeypatch.setenv("JWT_SECRET_KEY", "prod-test-secret-key-at-least-32-chars")
     monkeypatch.setenv("MONGODB_URI", "mongodb://10.0.0.1:27017")  # non-localhost string to pass validation
     monkeypatch.setenv("CORS_ORIGINS", "https://nexaura-frontend.vercel.app/")
-    monkeypatch.setenv("ALLOW_DEMO_LOGIN_HINTS", "true")
+    monkeypatch.setenv("ALLOW_DEMO_LOGIN_HINTS", "false")
     get_settings.cache_clear()
 
     try:
@@ -72,6 +85,13 @@ def test_production_disables_demo_hints_and_allows_exact_cors_origin(
             json={"email": "alex.rivera@northstar.example", "pin": "1554"},
         )
         assert reveal_resp.status_code == 404
+
+        # Enabling ALLOW_DEMO_LOGIN_HINTS=true allows presentation demo accounts in production
+        monkeypatch.setenv("ALLOW_DEMO_LOGIN_HINTS", "true")
+        get_settings.cache_clear()
+        demo_on = client.get("/api/auth/demo-accounts")
+        assert demo_on.status_code == 200
+        assert len(demo_on.json()) == 4
 
         # CORS preflight should allow the configured Vercel origin (trailing slash stripped)
         preflight = client.options(

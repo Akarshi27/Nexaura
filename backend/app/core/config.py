@@ -78,15 +78,13 @@ class Settings(BaseSettings):
 
     @property
     def should_seed_demo_users(self) -> bool:
-        if self.is_production:
-            return False
         if self.seed_demo_users is not None:
             return self.seed_demo_users
-        return True
+        return not self.is_production
 
     @property
     def demo_hints_enabled(self) -> bool:
-        return self.app_env.lower().strip() == "development" and self.allow_demo_login_hints
+        return self.allow_demo_login_hints
 
     @property
     def cors_origin_list(self) -> List[str]:
