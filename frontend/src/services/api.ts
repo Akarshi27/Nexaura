@@ -1,0 +1,281 @@
+import type {
+  ApprovalRequestModel,
+  AssigneeOption,
+  AuditEvent,
+  ConversationDetail,
+  ConversationSummary,
+  DemoAccountHint,
+  DocumentRecord,
+  IssueCategory,
+  Priority,
+  Role,
+  SystemStatus,
+  TicketModel,
+  TicketStatus,
+  TokenResponse,
+  UserPublic,
+} from '../types/api';
+
+const TOKEN_STORAGE_KEY = 'nexaura_access_token';
+const RAW_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim();
+export const API_BASE_URL = RAW_API_BASE_URL.replace(/\/+$/, '');
+
+export function buildApiUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (!API_BASE_URL) {
+    return normalizedPath;
+  }
+  if (API_BASE_URL.endsWith('/api') && normalizedPath.startsWith('/api/')) {
+    return `${API_BASE_URL}${normalizedPath.slice(4)}`;
+  }
+  return `${API_BASE_URL}${normalizedPath}`;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(options.headers || {});
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(buildApiUrl(path), { ...options, headers });
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`;
+    let message = response.statusText || 'Request failed';
+    try {
+      const errBody = await response.json();
+      code = errBody.code || code;
+      message = errBody.message || errBody.detail || message;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new ApiError(response.status, code, message);
+  }
+  return response.json() as Promise<T>;
+}
+
+export const api = {
+  login(email: string, password: string): Promise<TokenResponse> {
+    return request<TokenResponse>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+  },
+
+  signup(fullName: string, email: string, password: string): Promise<TokenResponse> {
+    return request<TokenResponse>('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ full_name: fullName, email, password }),
+    });
+  },
+
+  getMe(): Promise<UserPublic> {
+    return request<UserPublic>('/api/auth/me');
+  },
+
+  getDemoAccounts(): Promise<DemoAccountHint[]> {
+    return request<DemoAccountHint[]>('/api/auth/demo-accounts');
+  },
+
+  revealDemoPassword(email: string, pin: string): Promise<{ email: string; password: string }> {
+    return request<{ email: string; password: string }>('/api/auth/demo-accounts/reveal', {
+      method: 'POST',
+      body: JSON.stringify({ email, pin }),
+    });
+  },
+
+  listConversations(q?: string): Promise<ConversationSummary[]> {
+    const params = q ? `?q=${encodeURIComponent(q)}` : '';
+    return request<ConversationSummary[]>(`/api/conversations${params}`);
+  },
+
+  createConversation(title?: string): Promise<ConversationDetail> {
+    return request<ConversationDetail>('/api/conversations', {
+      method: 'POST',
+      body: JSON.stringify({ title: title || null }),
+    });
+  },
+
+  getConversation(conversationId: string): Promise<ConversationDetail> {
+    return request<ConversationDetail>(`/api/conversations/${conversationId}`);
+  },
+
+  deleteConversation(conversationId: string): Promise<{ deleted: boolean; conversation_id: string }> {
+    return request<{ deleted: boolean; conversation_id: string }>(`/api/conversations/${conversationId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  sendMessage(conversationId: string, message: string): Promise<ConversationDetail> {
+    return request<ConversationDetail>(`/api/conversations/${conversationId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    });
+  },
+
+  uploadConversationDocument(conversationId: string, file: File): Promise<DocumentRecord> {
+    const form = new FormData();
+    form.append('file', file);
+    return request<DocumentRecord>(`/api/conversations/${conversationId}/documents`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+
+  confirmConversationResolved(conversationId: string, resolved: boolean): Promise<ConversationDetail> {
+    return request<ConversationDetail>(`/api/conversations/${conversationId}/confirm-resolved`, {
+      method: 'POST',
+      body: JSON.stringify({ resolved }),
+    });
+  },
+
+  decideApproval(
+    approvalId: string,
+    decision: 'approve' | 'reject',
+    expectedActionName: string,
+    expectedParameters: Record<string, unknown>,
+  ): Promise<ApprovalRequestModel> {
+    return request<ApprovalRequestModel>(`/api/approvals/${approvalId}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({
+        decision,
+        expected_action_name: expectedActionName,
+        expected_parameters: expectedParameters,
+      }),
+    });
+  },
+
+  async downloadDocument(documentId: string, filename: string): Promise<void> {
+    const token = getStoredToken();
+    const res = await fetch(buildApiUrl(`/api/documents/${documentId}/download`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new ApiError(res.status, 'DOWNLOAD_FAILED', 'Unable to download document.');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  listTickets(filters?: { status?: string; category?: string; priority?: string }): Promise<TicketModel[]> {
+    const params = new URLSearchParams();
+    if (filters?.status) params.set('status', filters.status);
+    if (filters?.category) params.set('category', filters.category);
+    if (filters?.priority) params.set('priority', filters.priority);
+    const qs = params.toString();
+    return request<TicketModel[]>(`/api/tickets${qs ? `?${qs}` : ''}`);
+  },
+
+  createTicket(payload: {
+    title: string;
+    description: string;
+    category: IssueCategory;
+    priority: Priority;
+    conversation_id?: string;
+    force_new?: boolean;
+  }): Promise<{ ticket: TicketModel; created_new: boolean }> {
+    return request('/api/tickets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getTicket(ticketId: string): Promise<TicketModel> {
+    return request<TicketModel>(`/api/tickets/${ticketId}`);
+  },
+
+  updateTicket(
+    ticketId: string,
+    payload: {
+      status?: TicketStatus;
+      assigned_to_id?: string;
+      priority?: Priority;
+      note?: string;
+      internal_note?: boolean;
+      resolution_notes?: string;
+      escalation_reason?: string;
+    },
+  ): Promise<TicketModel> {
+    return request<TicketModel>(`/api/tickets/${ticketId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listAssignees(): Promise<AssigneeOption[]> {
+    return request<AssigneeOption[]>('/api/tickets/assignees/list');
+  },
+
+  listSharedKnowledge(): Promise<DocumentRecord[]> {
+    return request<DocumentRecord[]>('/api/knowledge/shared');
+  },
+
+  uploadSharedKnowledge(file: File, category: string): Promise<DocumentRecord> {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('category', category);
+    return request<DocumentRecord>('/api/knowledge/shared', {
+      method: 'POST',
+      body: form,
+    });
+  },
+
+  deleteSharedKnowledge(documentId: string): Promise<{ deleted: boolean }> {
+    return request<{ deleted: boolean }>(`/api/knowledge/shared/${documentId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  listUsers(): Promise<UserPublic[]> {
+    return request<UserPublic[]>('/api/admin/users');
+  },
+
+  updateUserRole(userId: string, role: Role): Promise<UserPublic> {
+    return request<UserPublic>(`/api/admin/users/${userId}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    });
+  },
+
+  listAuditEvents(eventType?: string): Promise<AuditEvent[]> {
+    const qs = eventType ? `?event_type=${encodeURIComponent(eventType)}` : '';
+    return request<AuditEvent[]>(`/api/admin/audit-events${qs}`);
+  },
+
+  getSystemStatus(): Promise<SystemStatus> {
+    return request<SystemStatus>('/api/admin/system-status');
+  },
+};

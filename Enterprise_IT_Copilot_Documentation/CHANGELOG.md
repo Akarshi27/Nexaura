@@ -1,0 +1,153 @@
+# Implementation Changelog and Agent Work Tracker
+
+> This file is an implementation record. The coding agent must append factual entries as work is completed. Do not mark planned work as completed.
+
+## Project baseline
+
+- **Project:** Enterprise IT Support Copilot
+- **Architecture:** LangGraph orchestrator + Network, Hardware, Software, Identity & Access specialist agents
+- **Scope:** Balanced
+- **Integrations:** Simulated enterprise IT APIs only for the initial release
+- **UI/UX:** Pending user-provided references
+
+## Status legend
+
+- `Not started` — no implementation work completed.
+- `In progress` — currently being implemented.
+- `Implemented` — code exists; tests may still be pending.
+- `Verified` — implementation and relevant tests have passed.
+- `Blocked` — work cannot proceed without a decision or dependency.
+
+## Phase tracker
+
+| Phase | Workstream | Status | Evidence / notes |
+|---|---|---|---|
+| 0 | Repository inspection and planning | Verified | Repository inspected; documentation and sample KB mapped |
+| 1 | Project foundation | Verified | FastAPI skeleton, React+Vite+TS scaffold, `.env.example`, `/api/health`, CORS, structured logging |
+| 2 | Data models, authentication and RBAC | Verified | Pydantic schemas, bcrypt+JWT auth, `employee`/`support_engineer`/`admin` RBAC, demo seed users |
+| 3 | Simulated IT services | Verified | Scoped simulated tools for Network, Hardware, Software, Identity & Access with timeouts & `SIM-` IDs |
+| 4 | Knowledge ingestion and RAG | Verified | PDF/DOCX/TXT/MD parsing, ChromaDB storage, shared + private conversation scopes, cross-user isolation |
+| 5 | Agent orchestration and specialist agents | Verified | LangGraph `StateGraph` orchestrator, 4 scoped specialists, LLM adapter + deterministic fallback |
+| 6 | Approval, action and verification | Verified | SHA-256 parameter binding, expiry/replay checks, mandatory post-action verification, escalation on failure |
+| 7 | Ticket management and escalation | Verified | Ticket CRUD, validated transitions, duplicate active ticket merging, ownership & engineer queue RBAC |
+| 8 | Frontend integration | Verified | Custom SVG mascot & icons, IBM Plex Sans, 3-region desktop workspace, chat/tickets/engineer/admin views |
+| 9 | Testing, evaluation and hardening | Verified | 18 backend pytest cases, 2 frontend vitest cases, ruff lint, FR-12 evaluation script |
+| 10 | Documentation and handoff | Verified | `README.md`, `.env.example`, API summary, setup & demo guide |
+
+## Implementation entries
+
+### 2026-12-12 — MongoDB Atlas Integration, Cloud Deployment Prep & Verification
+- **Status:** Verified (local + MongoDB Atlas tests; Render/Vercel manual deployment & `.docx` report update pending)
+- **Summary:** Added `pymongo[srv]` (`dnspython`) and `certifi` TLS support for MongoDB Atlas, `503 DATABASE_UNAVAILABLE` error handling on `PyMongoError`, MongoDB URI credential redaction in logs, production startup validation (`APP_ENV=production` enforces non-localhost `MONGODB_URI`, strong `JWT_SECRET_KEY`, and disables demo hints/seeding), Render blueprint (`render.yaml`), Vercel config (`frontend/vercel.json`, `frontend/.env.example`), `VITE_API_BASE_URL` support in `frontend/src/services/api.ts`, and GridFS + ChromaDB startup reconciliation for ephemeral cloud disks. Verified against MongoDB Atlas `Cluster0` (`nexaura_copilot`).
+- **Files added:** `DEPLOYMENT.md`, `render.yaml`, `frontend/vercel.json`, `frontend/.env.example`, `frontend/src/vite-env.d.ts`, `frontend/src/services/api.test.ts`, `backend/tests/test_deployment_and_persistence.py`
+- **Files modified:** `.env.example`, `README.md`, `backend/requirements.txt`, `backend/app/core/config.py`, `backend/app/core/database.py`, `backend/app/core/errors.py`, `backend/app/core/logging.py`, `backend/app/api/auth.py`, `backend/app/api/documents.py`, `backend/app/api/conversations.py`, `backend/app/rag/store.py`, `backend/app/main.py`, `frontend/src/services/api.ts`, `frontend/src/features/auth/LoginView.tsx`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** `ruff check app` (0 errors); `pytest -v` against MongoDB Atlas (`25/25 passed` in 73.53s); `scripts/run_eval.py` (`routing 5/5`, `retrieval 3/3`, `approval_and_verification 2/2`, `rbac_isolation 2/2`); live `uvicorn` probe (`/api/health` 200 `mongodb: connected`, `/api/auth/signup` 200, `/api/auth/login` 200, `/api/auth/me` 200, `/docs` 200); frontend `npm run build` (`0` errors) and `vitest run` (`7/7 passed`).
+
+### 2026-12-10 — Full-Chat Context Overlay with Top Back (←) Hide Details Control
+- **Status:** Verified
+- **Summary:** Updated `.context-panel` in `app.css` and `SupportChatView.tsx` to open consistently as a full-area translucent overlay over the middle chat section across all conversations and viewport sizes, with a sticky top header featuring a `<- Hide details` button (`IconArrowLeft`).
+- **Files modified:** `frontend/src/components/Icons.tsx`, `frontend/src/features/chat/SupportChatView.tsx`, `frontend/src/styles/app.css`, `frontend/src/App.test.tsx`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** Frontend `npm run build` and `vitest run` (4/4 passed).
+
+### 2026-12-10 — Plain Human-Readable Assistant Responses & Chat Scroll Fix
+- **Status:** Verified
+- **Summary:** Added `clean_human_prose` in `backend/app/agents/llm.py` and updated LLM prompts/fallback strings in `specialists.py`, `graph.py`, and `approvals.py` so assistant responses avoid markdown symbols (`*`, `-`, `#`, `` ` ``) and raw underscores (`_`). Added `formatHumanReadableText` and underscore-free labels in `SupportChatView.tsx` so both new and previously saved conversations render cleanly. Fixed CSS grid/flex height constraints (`height: 100vh`, `grid-template-rows: minmax(0, 1fr)`, `min-height: 0`) in `app.css` and `SupportChatView.tsx` so long prior conversations scroll smoothly.
+- **Files modified:** `backend/app/agents/llm.py`, `backend/app/agents/specialists.py`, `backend/app/orchestration/graph.py`, `backend/app/security/approvals.py`, `frontend/src/features/chat/SupportChatView.tsx`, `frontend/src/styles/app.css`, `frontend/src/App.test.tsx`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** Backend `ruff check app` (0 errors) + `pytest -v` subset (9/9 passed); Frontend `npm run build` & `vitest run` (4/4 passed).
+
+### 2026-12-09 — Delete Chat Feature & Real Priority Queue Ordering
+- **Status:** Verified
+- **Summary:** Added `DELETE /api/conversations/{conversation_id}` (owner-enforced, removes private conversation attachments from ChromaDB/disk/MongoDB, pending approvals, and conversation record with audit logging) and wired delete button in sidebar conversation history. Updated `list_tickets_for_user` in `backend/app/tickets/service.py` to sort active tickets (`Open`, `In Progress`, `Waiting for User`, `Escalated`) ahead of `Resolved`/`Closed` and order them by priority (`P1` -> `P2` -> `P3` -> `P4`). Added automated test `test_delete_conversation_and_priority_queue_ordering`.
+- **Files modified:** `backend/app/api/conversations.py`, `backend/app/tickets/service.py`, `backend/tests/test_orchestration_and_eval.py`, `frontend/src/services/api.ts`, `frontend/src/components/Icons.tsx`, `frontend/src/App.tsx`, `frontend/src/styles/app.css`, `README.md`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** Backend `ruff check app` (0 errors) + `pytest -v`; Frontend `npm run build` & `vitest run`.
+
+### 2026-12-09 — Extended Interactive Bubble Background & Translucent Panels to All Post-Login Views
+- **Status:** Verified
+- **Summary:** Updated `.main-stage`, `.stage-header`, `.context-panel`, `.panel-box`, and `.data-table` in `frontend/src/styles/app.css` so all post-login views (`Support Chat`, `My Tickets`, `Ticket Queue`, `Knowledge Base`, `Audit & Admin`, and the right context panel) share the interactive multi-color bubble backdrop and frosted translucent surfaces.
+- **Files modified:** `frontend/src/styles/app.css`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** Frontend `npm run build` and `vitest run` (4/4 passed).
+
+### 2026-12-09 — Workspace-Spanning Bubbles, Sky Bubble Reposition, Orange Bubble & Translucent Left Panel
+- **Status:** Verified
+- **Summary:** Preserved user-customized bubble colors in `app.css` while lifting `AmbientBubbles` into `.workspace-shell` (`App.tsx`) so bubbles span underneath the left sidebar strip; reduced `.sidebar` white background to translucent frosted glass (`rgba(255, 255, 255, 0.42)` + blur); moved `.bubble-sky` right (`right: 110px`); added `.bubble-orange` in the lower-middle area.
+- **Files added:** `frontend/src/components/AmbientBubbles.tsx`
+- **Files modified:** `frontend/src/App.tsx`, `frontend/src/features/chat/SupportChatView.tsx`, `frontend/src/styles/app.css`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** Frontend `npm run build` and `vitest run` (4/4 passed).
+
+### 2026-12-09 — Post-Login Middle Chat Workspace Visual Update
+- **Status:** Verified
+- **Summary:** Updated the middle chat section (`SupportChatView.tsx`, `AssistantMascot.tsx`, `app.css`) while keeping the left panel and all existing NEXAURA text intact: added custom SVG robot mascot matching the luminous cyan-blue-violet visor and '+' badge reference; added white base with multi-color center-deep radial gradient bubbles (sky-cyan, warm peach, lavender, mint) that react smoothly to cursor hover/movement; added circular profile avatars and speech-cloud arrow bubbles for both user and assistant messages.
+- **Files modified:** `frontend/src/components/AssistantMascot.tsx`, `frontend/src/features/chat/SupportChatView.tsx`, `frontend/src/styles/app.css`, `frontend/src/App.test.tsx`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** Frontend `npm run build` and `vitest run` (4/4 passed).
+
+### 2026-12-06 — Auth Page Redesign (Sign Up First, Sky Background, Translucent Glass, PIN-Gated Demo Reveal)
+- **Status:** Verified
+- **Summary:** Updated only the Sign Up / Sign In page per user instructions: added `POST /api/auth/signup` with name/email/password constraints and `POST /api/auth/demo-accounts/reveal` gated by PIN `1554` in development mode; replaced auth background with the user-supplied sky image (`frontend/public/auth-bg.jpg`) and frosted glass card styling; removed explanatory subtitle under Sign In heading; added show/hide password eye toggle on auth inputs and per-account PIN-gated password reveal in Local Development Demo Accounts.
+- **Files added:** `frontend/public/auth-bg.jpg`
+- **Files modified:** `backend/app/models/schemas.py`, `backend/app/api/auth.py`, `backend/tests/test_auth_rbac.py`, `frontend/src/components/Icons.tsx`, `frontend/src/services/api.ts`, `frontend/src/features/auth/LoginView.tsx`, `frontend/src/styles/app.css`, `frontend/src/App.test.tsx`, `README.md`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** `ruff check app` (0 errors), `pytest -v tests/test_auth_rbac.py` (4/4 passed), frontend `npm run build` (0 errors) & `vitest run` (3/3 passed).
+
+### 2026-12-06 — Live Groq LLM Provider Configured and Verified
+- **Status:** Verified
+- **Summary:** Added `groq` (`GROQ_API_KEY`, `https://api.groq.com/openai/v1`, model `openai/gpt-oss-20b`) support in `config.py`, `llm.py`, `.env.example`, `.env`, and `README.md`. Verified live Groq completion and full backend test suite with live LLM active.
+- **Files modified:** `backend/app/core/config.py`, `backend/app/agents/llm.py`, `.env.example`, `.env`, `README.md`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** `ruff check app` (0 errors); `pytest -v` (18/18 passed in 27.87s with live Groq provider enabled).
+
+### 2026-12-06 — Phases 1–10: End-to-end NEXAURA build, UI/UX implementation, testing, and handoff
+- **Status:** Verified
+- **Summary:** Implemented the complete NEXAURA Enterprise IT Support Copilot across backend (FastAPI, MongoDB, ChromaDB, LangGraph, 4 scoped specialists, simulated IT tools, approval & verification gate, ticketing, audit logging) and frontend (React + Vite + TypeScript following `UI_UX.md` and References A & B with custom SVG mascot, custom SVG icons, IBM Plex Sans typography, 3-region desktop workspace, private file attachments, ticket views, and admin governance).
+- **Files added:** `.gitignore`, `.env.example`, `.env`, `README.md`, `backend/requirements.txt`, `backend/app/**`, `backend/scripts/run_eval.py`, `backend/tests/**`, `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts`, `frontend/index.html`, `frontend/src/**`
+- **Files modified:** `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Files deleted:** None
+- **Tests:** Backend `pytest -v` (18/18 passed), FR-12 eval (`scripts/run_eval.py`: routing 5/5, retrieval 3/3, approval_and_verification 2/2, rbac_isolation 2/2), `ruff check app` (0 errors after final edit check), Frontend `npm run build` + `vitest run` (2/2 passed).
+- **Decisions:** Used `chromadb==1.5.9` for prebuilt Python 3.13 wheel compatibility; implemented `local_deterministic` 384-d subword-hash embeddings so RAG runs offline without downloading weights; built configurable LLM adapter (Grok/OpenAI/Gemini) with deterministic fallback until user supplies an API key in `.env`.
+- **Known issues:** Live LLM generation awaits an API key in `.env`; simulated tool state resets when the backend process restarts.
+- **Next:** User may add an optional LLM API key in `.env` and launch backend + frontend for live interactive verification.
+
+### 2026-12-06 — Phase 0: Repository inspection and planning
+- **Status:** Verified
+- **Summary:** Inspected workspace structure, documentation set, `UI_UX.md` visual specification (updated with References A and B), `sample_knowledge_base/`, and local runtime environment (Python 3.13.17, Node v24.22.1, npm 11.19.1, MongoDB Server running locally). Mapped all PRD, FR-01 through FR-12, FR-04A (employee document uploads), and UI/UX requirements to Phases 1–10.
+- **Files added:** None
+- **Files modified:** `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Files deleted:** None
+- **Tests:** Environment check only (`python --version`, `node --version`, `Get-Service MongoDB`).
+- **Decisions:** Preserve `Enterprise_IT_Copilot_Documentation/` in place; scaffold `backend/`, `frontend/`, `.env.example`, and `README.md` at repository root; configure LLM adapter with provider support (Grok/OpenAI/Gemini) plus deterministic offline fallback so all workflows are testable without an API key until user supplies one.
+- **Known issues:** No LLM API key configured yet in environment; user requested `.env` setup with prompt at end to add key.
+- **Next:** Phase 1 — Project foundation (`.gitignore`, `.env.example`, `backend/` FastAPI skeleton, `frontend/` React+Vite+TS skeleton, health check, CORS).
+
+### Planning baseline — 2026-12-06
+- Finalized project direction: Idea 1's evidence-grounded troubleshooting and resolution workflow combined with Idea 3's category-specific multi-agent helpdesk.
+- Selected central orchestrator with Network, Hardware, Software, and Identity & Access specialist agents.
+- Defined shared RAG, ticket, approval/security and verification services; these do not need to be separate autonomous agents.
+- Confirmed balanced scope and simulated enterprise IT APIs.
+- Created initial documentation set. No application implementation is claimed by this entry.
+- UI/UX remains pending.
+
+## Required format for future entries
+
+Append newest entries at the top:
+
+```markdown
+### YYYY-MM-DD — Phase N: Short title
+- **Status:** In progress / Implemented / Verified / Blocked
+- **Summary:** Actual changes made.
+- **Files added:** `path/to/file`
+- **Files modified:** `path/to/file`
+- **Files deleted:** None, or explain why and who authorized it.
+- **Tests:** Exact command and pass/fail/skip counts.
+- **Decisions:** Important technical decisions and rationale.
+- **Known issues:** Remaining defects or limitations.
+- **Next:** Next concrete task.
+```
+
+## Current known pending items
+- User to provide UI references and visual requirements.
+- Coding agent to inspect the actual repository before implementation.
+- Exact dependency versions and environment configuration to be confirmed during Phase 0.
+
+### 2026-12-06 — Authentication and employee document RAG requirements clarified
+- Confirmed authentication and backend-enforced RBAC (employee, support engineer, admin) are already required in the PRD and implementation plan.
+- Clarified two RAG scopes: admin-managed shared synthetic knowledge and private employee-uploaded conversation documents.
+- Added document-grounded Q&A/troubleshooting, source citations, backend access filtering and cross-user isolation requirements.
+- Added `sample_knowledge_base/` with fictional IT support, VPN, software and device guides.
+- Documentation/sample-content update only; application authentication, upload UI, ingestion and retrieval still need implementation and testing.

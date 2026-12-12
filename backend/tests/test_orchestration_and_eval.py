@@ -1,0 +1,296 @@
+"""End-to-end tests for LangGraph routing, approval binding, verification, tickets, fallbacks, and FR-12 eval."""
+
+from datetime import datetime, timedelta, timezone
+
+from fastapi.testclient import TestClient
+
+from app.agents.llm import set_force_llm_failure
+from app.core.database import get_db
+from app.tools.base import SIM_STATE
+
+
+def test_routing_all_four_specialists_and_clarification_and_unknown(
+    client: TestClient,
+    employee_alex_headers: dict,
+) -> None:
+    cases = [
+        ("My laptop cannot connect to office Wi-Fi and VPN stays on Connecting.", "network", "Network Specialist Agent"),
+        ("My laptop camera is not detected in Teams on laptop-042.", "hardware", "Hardware Specialist Agent"),
+        ("The approved Northstar VPN application will not open on laptop-042.", "software", "Software Specialist Agent"),
+        ("I cannot access the HR portal with my account.", "identity_access", "Identity & Access Specialist Agent"),
+    ]
+    for prompt, expected_cat, expected_specialist in cases:
+        conv = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+        resp = client.post(
+            f"/api/conversations/{conv['conversation_id']}/messages",
+            json={"message": prompt},
+            headers=employee_alex_headers,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["category"] == expected_cat
+        assert data["selected_specialist"] == expected_specialist
+
+    # Ambiguous message requests clarification
+    conv_vague = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    vague_resp = client.post(
+        f"/api/conversations/{conv_vague['conversation_id']}/messages",
+        json={"message": "Broken help"},
+        headers=employee_alex_headers,
+    )
+    assert vague_resp.status_code == 200
+    assert vague_resp.json()["workflow_status"] == "waiting_for_user"
+
+    # Out-of-scope request escalates cleanly without forcing a specialist
+    conv_oos = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    oos_resp = client.post(
+        f"/api/conversations/{conv_oos['conversation_id']}/messages",
+        json={"message": "Please order catering trays for the Friday product celebration lunch."},
+        headers=employee_alex_headers,
+    )
+    assert oos_resp.status_code == 200
+    assert oos_resp.json()["workflow_status"] == "escalated"
+    assert oos_resp.json()["ticket_id"] is not None
+
+
+def test_approval_tampering_expiry_replay_and_verified_execution(
+    client: TestClient,
+    employee_alex_headers: dict,
+    employee_maya_headers: dict,
+) -> None:
+    # 1. Start VPN troubleshooting -> creates pending approval for reset_vpn_client_profile
+    conv = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    conv_id = conv["conversation_id"]
+    turn = client.post(
+        f"/api/conversations/{conv_id}/messages",
+        json={"message": "My VPN remains stuck on Connecting for vpn.northstar.example on laptop-042."},
+        headers=employee_alex_headers,
+    )
+    assert turn.status_code == 200
+    approval = turn.json()["active_approval"]
+    assert approval is not None
+    assert approval["status"] == "pending"
+    approval_id = approval["approval_id"]
+
+    # 2. Another employee cannot approve Alex's request
+    forbidden = client.post(
+        f"/api/approvals/{approval_id}/decide",
+        json={"decision": "approve"},
+        headers=employee_maya_headers,
+    )
+    assert forbidden.status_code == 403
+
+    # 3. Altered parameters must be blocked
+    tampered = client.post(
+        f"/api/approvals/{approval_id}/decide",
+        json={
+            "decision": "approve",
+            "expected_action_name": "reset_vpn_client_profile",
+            "expected_parameters": {"device_id": "different-device", "gateway": "vpn.northstar.example"},
+        },
+        headers=employee_alex_headers,
+    )
+    assert tampered.status_code == 400
+    assert tampered.json()["code"] == "APPROVAL_PARAMETER_MISMATCH"
+
+    # 4. Valid approval executes AND runs post-action verification
+    approved = client.post(
+        f"/api/approvals/{approval_id}/decide",
+        json={
+            "decision": "approve",
+            "expected_action_name": "reset_vpn_client_profile",
+            "expected_parameters": approval["parameters"],
+        },
+        headers=employee_alex_headers,
+    )
+    assert approved.status_code == 200
+    decided_data = approved.json()
+    assert decided_data["status"] == "executed"
+    assert decided_data["execution_result"]["simulated"] is True
+    assert decided_data["verification_result"]["verified"] is True
+    assert decided_data["verification_result"]["status"] == "passed"
+
+    # 5. Replay of already-executed approval must be blocked
+    replay = client.post(
+        f"/api/approvals/{approval_id}/decide",
+        json={"decision": "approve"},
+        headers=employee_alex_headers,
+    )
+    assert replay.status_code == 409
+
+
+def test_expired_approval_is_rejected(client: TestClient, employee_alex_headers: dict) -> None:
+    conv = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    turn = client.post(
+        f"/api/conversations/{conv['conversation_id']}/messages",
+        json={"message": "Printer printer-3f-west is stuck and not printing."},
+        headers=employee_alex_headers,
+    )
+    approval_id = turn.json()["active_approval"]["approval_id"]
+
+    # Backdate expiry in DB to verify backend rejects expired tokens
+    db = get_db()
+    past = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    db.approvals.update_one({"approval_id": approval_id}, {"$set": {"expires_at": past}})
+
+    expired_resp = client.post(
+        f"/api/approvals/{approval_id}/decide",
+        json={"decision": "approve"},
+        headers=employee_alex_headers,
+    )
+    assert expired_resp.status_code == 410
+    assert expired_resp.json()["code"] == "APPROVAL_EXPIRED"
+
+
+def test_failed_verification_does_not_claim_resolution_and_escalates(
+    client: TestClient,
+    employee_alex_headers: dict,
+) -> None:
+    conv = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    conv_id = conv["conversation_id"]
+    turn = client.post(
+        f"/api/conversations/{conv_id}/messages",
+        json={"message": "VPN stuck connecting to vpn.northstar.example on laptop-vpn-fail"},
+        headers=employee_alex_headers,
+    )
+    approval_id = turn.json()["active_approval"]["approval_id"]
+
+    # Force failure on reset_vpn_client_profile so execution/verification fails
+    res = client.post(
+        f"/api/approvals/{approval_id}/decide",
+        json={"decision": "approve"},
+        headers=employee_alex_headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["verification_result"]["verified"] is False
+
+    conv_after = client.get(f"/api/conversations/{conv_id}", headers=employee_alex_headers).json()
+    assert conv_after["workflow_status"] == "escalated"
+    assert conv_after["ticket_id"] is not None
+
+
+def test_ticket_lifecycle_ownership_duplicates_and_transitions(
+    client: TestClient,
+    employee_alex_headers: dict,
+    employee_maya_headers: dict,
+    engineer_headers: dict,
+) -> None:
+    # Create ticket as Alex
+    create1 = client.post(
+        "/api/tickets",
+        json={
+            "title": "Teams audio issue",
+            "description": "Microphone muted in Teams on laptop-042",
+            "category": "hardware",
+            "priority": "P3",
+        },
+        headers=employee_alex_headers,
+    )
+    assert create1.status_code == 200
+    tkt_id = create1.json()["ticket"]["ticket_id"]
+    assert create1.json()["created_new"] is True
+
+    # Duplicate active ticket in same category merges instead of duplicating
+    create2 = client.post(
+        "/api/tickets",
+        json={
+            "title": "Teams audio issue follow up",
+            "description": "Still happening after reboot",
+            "category": "hardware",
+            "priority": "P3",
+        },
+        headers=employee_alex_headers,
+    )
+    assert create2.status_code == 200
+    assert create2.json()["created_new"] is False
+    assert create2.json()["ticket"]["ticket_id"] == tkt_id
+
+    # Maya cannot view Alex's ticket
+    assert client.get(f"/api/tickets/{tkt_id}", headers=employee_maya_headers).status_code == 403
+
+    # Support engineer cannot make invalid transition Open -> Closed directly
+    bad_trans = client.patch(
+        f"/api/tickets/{tkt_id}",
+        json={"status": "Closed"},
+        headers=engineer_headers,
+    )
+    assert bad_trans.status_code == 400
+    assert bad_trans.json()["code"] == "INVALID_STATUS_TRANSITION"
+
+    # Valid transition Open -> In Progress with internal note (hidden from employee!)
+    in_prog = client.patch(
+        f"/api/tickets/{tkt_id}",
+        json={
+            "status": "In Progress",
+            "note": "Internal: checking endpoint audio driver profile.",
+            "internal_note": True,
+        },
+        headers=engineer_headers,
+    )
+    assert in_prog.status_code == 200
+    assert in_prog.json()["status"] == "In Progress"
+
+    alex_view = client.get(f"/api/tickets/{tkt_id}", headers=employee_alex_headers).json()
+    assert all(not n["internal"] for n in alex_view["notes"])
+
+
+def test_llm_failure_fallback_and_secret_redaction(
+    client: TestClient,
+    employee_alex_headers: dict,
+    admin_headers: dict,
+) -> None:
+    set_force_llm_failure(True)
+    conv = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    resp = client.post(
+        f"/api/conversations/{conv['conversation_id']}/messages",
+        json={"message": "My password is SuperSecret99! and I cannot access hr-portal"},
+        headers=employee_alex_headers,
+    )
+    assert resp.status_code == 200
+    last_msg = resp.json()["messages"][-1]
+    assert "do not share passwords" in last_msg["content"].lower()
+    assert "SuperSecret99!" not in str(resp.json()["messages"][0]["content"])
+
+    audits = client.get("/api/admin/audit-events", headers=admin_headers).json()
+    assert "SuperSecret99!" not in str(audits)
+
+
+def test_delete_conversation_and_priority_queue_ordering(
+    client: TestClient,
+    employee_alex_headers: dict,
+    employee_maya_headers: dict,
+    engineer_headers: dict,
+) -> None:
+    # 1. Create a conversation with a private upload, verify Maya cannot delete it, then Alex deletes it
+    conv = client.post("/api/conversations", json={"title": "Disposable chat"}, headers=employee_alex_headers).json()
+    conv_id = conv["conversation_id"]
+    up = client.post(
+        f"/api/conversations/{conv_id}/documents",
+        files={"file": ("temp_note.txt", b"Temporary troubleshooting text", "text/plain")},
+        headers=employee_alex_headers,
+    )
+    assert up.status_code == 200
+    doc_id = up.json()["document_id"]
+
+    assert client.delete(f"/api/conversations/{conv_id}", headers=employee_maya_headers).status_code == 403
+    del_resp = client.delete(f"/api/conversations/{conv_id}", headers=employee_alex_headers)
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted"] is True
+    assert client.get(f"/api/conversations/{conv_id}", headers=employee_alex_headers).status_code == 404
+    assert client.get(f"/api/documents/{doc_id}/download", headers=employee_alex_headers).status_code == 404
+
+    # 2. Create P4 then P1 tickets and verify engineer queue orders P1 ahead of P4
+    t_p4 = client.post(
+        "/api/tickets",
+        json={"title": "Low priority question", "description": "Minor font question", "category": "knowledge_general", "priority": "P4", "force_new": True},
+        headers=employee_alex_headers,
+    ).json()["ticket"]["ticket_id"]
+    t_p1 = client.post(
+        "/api/tickets",
+        json={"title": "Critical outage", "description": "Office network unreachable for everyone", "category": "network", "priority": "P1", "force_new": True},
+        headers=employee_maya_headers,
+    ).json()["ticket"]["ticket_id"]
+
+    queue = client.get("/api/tickets", headers=engineer_headers).json()
+    ids = [t["ticket_id"] for t in queue]
+    assert ids.index(t_p1) < ids.index(t_p4)

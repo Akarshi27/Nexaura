@@ -1,0 +1,455 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { ApiError, api } from '../../services/api';
+import type {
+  AssigneeOption,
+  IssueCategory,
+  Priority,
+  TicketModel,
+  TicketStatus,
+  UserPublic,
+} from '../../types/api';
+
+interface TicketsViewProps {
+  user: UserPublic;
+  mode: 'my' | 'queue';
+  initialTicketId?: string | null;
+}
+
+const VALID_NEXT_STATUSES: Record<TicketStatus, TicketStatus[]> = {
+  Open: ['In Progress', 'Waiting for User', 'Escalated', 'Resolved'],
+  'In Progress': ['Waiting for User', 'Escalated', 'Resolved'],
+  'Waiting for User': ['In Progress', 'Escalated', 'Resolved'],
+  Escalated: ['In Progress', 'Waiting for User', 'Resolved'],
+  Resolved: ['Closed', 'In Progress'],
+  Closed: [],
+};
+
+export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
+  const [tickets, setTickets] = useState<TicketModel[]>([]);
+  const [selected, setSelected] = useState<TicketModel | null>(null);
+  const [assignees, setAssignees] = useState<AssigneeOption[]>([]);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  // New ticket form
+  const [showCreate, setShowCreate] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [newCategory, setNewCategory] = useState<IssueCategory>('network');
+  const [newPriority, setNewPriority] = useState<Priority>('P3');
+
+  // Update form
+  const [noteText, setNoteText] = useState('');
+  const [internalNote, setInternalNote] = useState(false);
+  const [nextStatus, setNextStatus] = useState<string>('');
+  const [nextAssignee, setNextAssignee] = useState<string>('');
+  const [resolutionNotes, setResolutionNotes] = useState('');
+
+  const isStaff = user.role === 'support_engineer' || user.role === 'admin';
+
+  async function loadTickets() {
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await api.listTickets({
+        status: statusFilter || undefined,
+        category: categoryFilter || undefined,
+        priority: priorityFilter || undefined,
+      });
+      const filtered = mode === 'my' ? list.filter((t) => t.requester_id === user.user_id) : list;
+      setTickets(filtered);
+
+      if (initialTicketId) {
+        const found = list.find((t) => t.ticket_id === initialTicketId);
+        if (found) {
+          setSelected(found);
+        } else {
+          const detail = await api.getTicket(initialTicketId);
+          setSelected(detail);
+        }
+      } else if (selected) {
+        const refreshed = list.find((t) => t.ticket_id === selected.ticket_id) || null;
+        setSelected(refreshed);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load tickets.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadTickets();
+    if (isStaff) {
+      api.listAssignees().then(setAssignees).catch(() => setAssignees([]));
+    }
+  }, [mode, statusFilter, categoryFilter, priorityFilter, initialTicketId]);
+
+  async function handleCreateTicket(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await api.createTicket({
+        title: newTitle,
+        description: newDesc,
+        category: newCategory,
+        priority: newPriority,
+      });
+      setFeedback(
+        res.created_new
+          ? `Created ticket ${res.ticket.ticket_id}.`
+          : `Merged into existing active ticket ${res.ticket.ticket_id}.`,
+      );
+      setNewTitle('');
+      setNewDesc('');
+      setShowCreate(false);
+      setSelected(res.ticket);
+      await loadTickets();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not create ticket.');
+    }
+  }
+
+  async function handleUpdateSelected(e: FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    setError(null);
+    setFeedback(null);
+    try {
+      const updated = await api.updateTicket(selected.ticket_id, {
+        status: nextStatus ? (nextStatus as TicketStatus) : undefined,
+        assigned_to_id: nextAssignee || undefined,
+        note: noteText.trim() || undefined,
+        internal_note: isStaff ? internalNote : false,
+        resolution_notes: resolutionNotes.trim() || undefined,
+      });
+      setSelected(updated);
+      setNoteText('');
+      setNextStatus('');
+      setResolutionNotes('');
+      setFeedback(`Updated ticket ${updated.ticket_id}.`);
+      await loadTickets();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Ticket update failed.');
+    }
+  }
+
+  const allowedTransitions = selected ? VALID_NEXT_STATUSES[selected.status] : [];
+
+  return (
+    <section className="main-stage">
+      <header className="stage-header">
+        <div className="stage-title-wrap">
+          <h2 className="stage-title">
+            {mode === 'my' ? 'My Support Tickets' : 'IT Support Ticket Queue'}
+          </h2>
+          <span className="badge tabular">{tickets.length} ticket(s)</span>
+        </div>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowCreate((v) => !v)}>
+          {showCreate ? 'Close form' : 'New ticket'}
+        </button>
+      </header>
+
+      <div className="page-scroll">
+        <div className="page-inner">
+          {error && <div className="alert alert-danger">{error}</div>}
+          {feedback && <div className="alert alert-success">{feedback}</div>}
+
+          {showCreate && (
+            <form className="panel-box" onSubmit={handleCreateTicket}>
+              <div className="section-subhead">Create Support Ticket</div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="tkt-title">Subject</label>
+                <input
+                  id="tkt-title"
+                  className="text-input"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  required
+                  minLength={3}
+                  placeholder="Short summary of the IT issue"
+                />
+              </div>
+              <div className="filters-row" style={{ marginBottom: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <label className="field-label" htmlFor="tkt-cat">Category</label>
+                  <select
+                    id="tkt-cat"
+                    className="select-input"
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value as IssueCategory)}
+                  >
+                    <option value="network">Network</option>
+                    <option value="hardware">Hardware</option>
+                    <option value="software">Software</option>
+                    <option value="identity_access">Identity & Access</option>
+                    <option value="knowledge_general">General IT</option>
+                  </select>
+                </div>
+                <div style={{ width: 150 }}>
+                  <label className="field-label" htmlFor="tkt-pri">Priority</label>
+                  <select
+                    id="tkt-pri"
+                    className="select-input"
+                    value={newPriority}
+                    onChange={(e) => setNewPriority(e.target.value as Priority)}
+                  >
+                    <option value="P1">P1 Critical</option>
+                    <option value="P2">P2 High</option>
+                    <option value="P3">P3 Normal</option>
+                    <option value="P4">P4 Low</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="tkt-desc">Description</label>
+                <textarea
+                  id="tkt-desc"
+                  className="textarea-input"
+                  rows={3}
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                  required
+                  minLength={5}
+                  placeholder="Include affected device/app and error message (no passwords or MFA codes)"
+                />
+              </div>
+              <button type="submit" className="btn btn-primary btn-sm">Submit ticket</button>
+            </form>
+          )}
+
+          <div className="toolbar-row">
+            <div className="filters-row">
+              <select className="select-input" style={{ width: 160 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                <option value="">All statuses</option>
+                <option value="Open">Open</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Waiting for User">Waiting for User</option>
+                <option value="Escalated">Escalated</option>
+                <option value="Resolved">Resolved</option>
+                <option value="Closed">Closed</option>
+              </select>
+              <select className="select-input" style={{ width: 165 }} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+                <option value="">All categories</option>
+                <option value="network">Network</option>
+                <option value="hardware">Hardware</option>
+                <option value="software">Software</option>
+                <option value="identity_access">Identity & Access</option>
+                <option value="knowledge_general">General IT</option>
+                <option value="unknown">Other</option>
+              </select>
+              <select className="select-input" style={{ width: 130 }} value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+                <option value="">All priorities</option>
+                <option value="P1">P1</option>
+                <option value="P2">P2</option>
+                <option value="P3">P3</option>
+                <option value="P4">P4</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="split-view">
+            <div className="panel-box" style={{ padding: 0, overflow: 'hidden' }}>
+              {loading ? (
+                <div style={{ padding: 18 }}>Loading tickets...</div>
+              ) : tickets.length === 0 ? (
+                <div style={{ padding: 18 }} className="composer-hint">
+                  No tickets match the current filters.
+                </div>
+              ) : (
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Subject</th>
+                      <th>Category</th>
+                      <th>Priority</th>
+                      <th>Status</th>
+                      <th>Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tickets.map((t) => (
+                      <tr
+                        key={t.ticket_id}
+                        onClick={() => setSelected(t)}
+                        style={{
+                          cursor: 'pointer',
+                          background: selected?.ticket_id === t.ticket_id ? 'var(--surface-blue)' : undefined,
+                        }}
+                      >
+                        <td className="tabular">{t.ticket_id}</td>
+                        <td>
+                          <strong>{t.title}</strong>
+                          <div className="composer-hint">{t.requester_name}</div>
+                        </td>
+                        <td>{t.category.replace('_', ' ')}</td>
+                        <td className="tabular">{t.priority}</td>
+                        <td><span className="badge">{t.status}</span></td>
+                        <td className="tabular composer-hint">{new Date(t.updated_at).toLocaleDateString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="panel-box">
+              {!selected ? (
+                <div className="composer-hint">Select a ticket to inspect evidence, notes, and history.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div>
+                    <div className="badge-row" style={{ marginBottom: 6 }}>
+                      <span className="badge badge-navy tabular">{selected.ticket_id}</span>
+                      <span className="badge">{selected.status}</span>
+                      <span className="badge tabular">{selected.priority}</span>
+                    </div>
+                    <h3 style={{ margin: '4px 0', color: 'var(--navy)' }}>{selected.title}</h3>
+                    <div className="composer-hint">
+                      Queue: {selected.assigned_queue} | Owner: {selected.assigned_to_name || 'Unassigned'}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="section-subhead">Description</div>
+                    <div>{selected.description}</div>
+                  </div>
+
+                  {selected.escalation_reason && (
+                    <div className="alert alert-warning" style={{ marginBottom: 0 }}>
+                      <strong>Escalation reason:</strong> {selected.escalation_reason}
+                    </div>
+                  )}
+
+                  {selected.diagnostic_evidence.length > 0 && (
+                    <div>
+                      <div className="section-subhead">Simulated Diagnostic Evidence</div>
+                      <div className="evidence-list">
+                        {selected.diagnostic_evidence.map((d) => (
+                          <div key={d.request_id} className="diag-row">
+                            <strong>{d.tool_name}</strong> ({d.status}): {d.summary}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {selected.source_references.length > 0 && (
+                    <div>
+                      <div className="section-subhead">Cited Sources</div>
+                      <div className="evidence-list">
+                        {selected.source_references.map((s, i) => (
+                          <div key={`${s.document_id}-${i}`} className="evidence-row">
+                            <strong>{s.filename}</strong> ({s.section || 'General'})
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="section-subhead">Notes ({selected.notes.length})</div>
+                    {selected.notes.length === 0 ? (
+                      <div className="composer-hint">No notes recorded yet.</div>
+                    ) : (
+                      <div className="evidence-list">
+                        {selected.notes.map((n) => (
+                          <div key={n.note_id} className="evidence-row">
+                            <div className="evidence-head">
+                              <strong>{n.author_name}</strong>
+                              {n.internal && <span className="badge badge-warning">Internal</span>}
+                            </div>
+                            <div>{n.content}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <form onSubmit={handleUpdateSelected} style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+                    <div className="section-subhead">Update Ticket</div>
+                    {isStaff && (
+                      <div className="filters-row" style={{ marginBottom: 8 }}>
+                        <select
+                          className="select-input"
+                          value={nextStatus}
+                          onChange={(e) => setNextStatus(e.target.value)}
+                          aria-label="Next ticket status"
+                        >
+                          <option value="">Keep status ({selected.status})</option>
+                          {allowedTransitions.map((st) => (
+                            <option key={st} value={st}>{st}</option>
+                          ))}
+                        </select>
+                        <select
+                          className="select-input"
+                          value={nextAssignee}
+                          onChange={(e) => setNextAssignee(e.target.value)}
+                          aria-label="Assign engineer"
+                        >
+                          <option value="">Assign engineer...</option>
+                          {assignees.map((a) => (
+                            <option key={a.user_id} value={a.user_id}>{a.full_name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {!isStaff && selected.status === 'Resolved' && (
+                      <div style={{ marginBottom: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-success btn-sm"
+                          onClick={() => setNextStatus('Closed')}
+                        >
+                          Mark Closed (confirm resolution)
+                        </button>
+                      </div>
+                    )}
+                    <textarea
+                      className="textarea-input"
+                      rows={2}
+                      placeholder="Add a follow-up note..."
+                      value={noteText}
+                      onChange={(e) => setNoteText(e.target.value)}
+                    />
+                    {isStaff && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12 }}>
+                        <input
+                          type="checkbox"
+                          checked={internalNote}
+                          onChange={(e) => setInternalNote(e.target.checked)}
+                        />
+                        Internal engineer note (hidden from employee)
+                      </label>
+                    )}
+                    <button type="submit" className="btn btn-primary btn-sm" style={{ marginTop: 8 }}>
+                      Save update
+                    </button>
+                  </form>
+
+                  <div>
+                    <div className="section-subhead">History</div>
+                    <div className="evidence-list">
+                      {selected.history.map((h, idx) => (
+                        <div key={idx} className="composer-hint">
+                          <span className="tabular">{new Date(h.timestamp).toLocaleString()}</span>: {h.action}
+                          {h.to_status ? ` (${h.to_status})` : ''}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,77 @@
+
+*.pem
+*.key
+
+
+
+
+
+.vscode/
+
+
+
+# ==========================================
+# PYTHON BACKEND
+# ==========================================
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+**/venv/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.coverage
+**/htmlcov/
+
+# ==========================================
+# NODE / REACT FRONTEND
+# ==========================================
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+frontend/npm-debug.log*
+
+# ==========================================
+# ENVIRONMENT VARIABLES / SECRETS
+# ==========================================
+.env
+.env.*
+!.env.example
+
+# ==========================================
+# RAG DATABASE & USER UPLOADS
+# ==========================================
+backend/data/chroma_db/
+backend/data/uploads/
+backend/data/vector_store/
+backend/data/embeddings/
+backend/data/cache/
+backend/data/processed/
+
+# Database files
+*.sqlite
+*.sqlite3
+*.db
+
+# ==========================================
+# LOGS
+# ==========================================
+*.log
+logs/
+
+# ==========================================
+# EDITORS / OS FILES
+# ==========================================
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ==========================================
+# TEMPORARY FILES
+# ==========================================
+*.tmp
+*.temp
+*.bak
+*.swp

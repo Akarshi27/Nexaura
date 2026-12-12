@@ -1,0 +1,29 @@
+:root {
+  --app-canvas: #f1f5f4;
+  --surface: #fafbf8;
+  --surface-blue: #e8f0f8;
+  --surface-mint: #e8f2ec;
+  --surface-warm: #f7f1e7;
+  --bubble-user: #dee7f6;
+  --ink: #17212d;
+  --ink-muted: #65717d;
+  --navy: #101d35;
+  --navy-soft: #1c2e4f;
+  --blue: #2858b8;
+  --blue-hover: #214a9c;
+  --line: #d5dee3;
+  --line-strong: #bac7cf;
+  --success: #28734f;
+  --success-bg: #e7f3ec;
+  --warning: #9a681a;
+  --warning-bg: #faf2e3;
+  --danger: #a63d3d;
+  --danger-bg: #f9e8e8;
+
+  --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}

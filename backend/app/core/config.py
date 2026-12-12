@@ -1,0 +1,182 @@
+"""Typed application settings loaded from environment variables."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import List, Optional
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+ROOT_DIR = Path(__file__).resolve().parents[3]
+DEFAULT_INSECURE_JWT_SECRETS = {
+    "",
+    "dev-only-change-before-use",
+    "CHANGE_ME_GENERATE_STRONG_RANDOM_SECRET",
+}
+PLACEHOLDER_MONGO_URIS = {
+    "",
+    "your_mongodb_atlas_connection_string",
+}
+
+
+class Settings(BaseSettings):
+    """Central configuration for the NEXAURA backend."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(ROOT_DIR / ".env"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = "NEXAURA Enterprise IT Support Copilot"
+    app_env: str = "development"
+    log_level: str = "INFO"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    allow_demo_login_hints: bool = True
+    seed_demo_users: Optional[bool] = None
+    seed_sample_kb: bool = True
+    enable_gridfs_backup: bool = True
+
+    mongodb_uri: str = "mongodb://localhost:27017"
+    mongodb_db_name: str = "nexaura_copilot"
+
+    jwt_secret_key: str = "dev-only-change-before-use"
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 480
+
+    llm_provider: str = "auto"
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_base_url: str = ""
+    llm_timeout_seconds: int = Field(default=20, ge=1, le=120)
+    llm_max_retries: int = Field(default=1, ge=0, le=3)
+
+    grok_api_key: str = ""
+    groq_api_key: str = ""
+    openai_api_key: str = ""
+    gemini_api_key: str = ""
+
+    chroma_persist_dir: str = "./backend/data/chroma_db"
+    upload_storage_dir: str = "./backend/data/uploads"
+    embedding_provider: str = "local_deterministic"
+    embedding_model: str = "all-MiniLM-L6-v2"
+    rag_chunk_size: int = Field(default=700, ge=150, le=4000)
+    rag_chunk_overlap: int = Field(default=120, ge=0, le=1000)
+    rag_top_k: int = Field(default=5, ge=1, le=20)
+    max_upload_size_mb: int = Field(default=10, ge=1, le=50)
+    allowed_upload_extensions: str = ".pdf,.docx,.txt,.md"
+
+    graph_max_steps: int = Field(default=12, ge=3, le=30)
+    tool_timeout_seconds: int = Field(default=5, ge=1, le=30)
+    approval_ttl_minutes: int = Field(default=15, ge=1, le=120)
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.lower().strip() == "production"
+
+    @property
+    def should_seed_demo_users(self) -> bool:
+        if self.is_production:
+            return False
+        if self.seed_demo_users is not None:
+            return self.seed_demo_users
+        return True
+
+    @property
+    def demo_hints_enabled(self) -> bool:
+        return self.app_env.lower().strip() == "development" and self.allow_demo_login_hints
+
+    @property
+    def cors_origin_list(self) -> List[str]:
+        return [origin.strip().rstrip("/") for origin in self.cors_origins.split(",") if origin.strip()]
+
+    def validate_production_settings(self) -> None:
+        """Fail fast if unsafe placeholder or local-only defaults are used in production."""
+        if not self.is_production:
+            return
+
+        secret = self.jwt_secret_key.strip()
+        if secret in DEFAULT_INSECURE_JWT_SECRETS or len(secret) < 16:
+            raise RuntimeError(
+                "JWT_SECRET_KEY must be configured with a strong random secret (>= 16 characters) in production."
+            )
+
+        uri = self.mongodb_uri.strip()
+        lowered_uri = uri.lower()
+        if uri in PLACEHOLDER_MONGO_URIS or "localhost" in lowered_uri or "127.0.0.1" in lowered_uri:
+            raise RuntimeError(
+                "MONGODB_URI must be set to a valid MongoDB Atlas (non-localhost) connection string in production."
+            )
+
+    @property
+    def allowed_extensions_list(self) -> List[str]:
+        return [ext.strip().lower() for ext in self.allowed_upload_extensions.split(",") if ext.strip()]
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return self.max_upload_size_mb * 1024 * 1024
+
+    @property
+    def resolved_chroma_path(self) -> Path:
+        path = Path(self.chroma_persist_dir)
+        return path if path.is_absolute() else (ROOT_DIR / path).resolve()
+
+    @property
+    def resolved_upload_path(self) -> Path:
+        path = Path(self.upload_storage_dir)
+        return path if path.is_absolute() else (ROOT_DIR / path).resolve()
+
+    @property
+    def sample_kb_path(self) -> Path:
+        return (ROOT_DIR / "Enterprise_IT_Copilot_Documentation" / "sample_knowledge_base").resolve()
+
+    def resolve_llm_config(self) -> tuple[str, str, str, str]:
+        """Return (provider, api_key, model, base_url)."""
+        provider = self.llm_provider.lower().strip()
+        if provider == "auto":
+            if self.llm_api_key:
+                provider = "openai"
+            elif self.groq_api_key:
+                provider = "groq"
+            elif self.grok_api_key:
+                provider = "grok"
+            elif self.openai_api_key:
+                provider = "openai"
+            elif self.gemini_api_key:
+                provider = "gemini"
+            else:
+                return ("deterministic", "", "deterministic-fallback", "")
+
+        if provider == "groq":
+            key = self.llm_api_key or self.groq_api_key
+            model = self.llm_model or "openai/gpt-oss-20b"
+            base = self.llm_base_url or "https://api.groq.com/openai/v1"
+            return ("groq", key, model, base) if key else ("deterministic", "", "deterministic-fallback", "")
+
+        if provider == "grok":
+            key = self.llm_api_key or self.grok_api_key
+            model = self.llm_model or "grok-2-latest"
+            base = self.llm_base_url or "https://api.x.ai/v1"
+            return ("grok", key, model, base) if key else ("deterministic", "", "deterministic-fallback", "")
+
+        if provider == "openai":
+            key = self.llm_api_key or self.openai_api_key
+            model = self.llm_model or "gpt-4o-mini"
+            base = self.llm_base_url or "https://api.openai.com/v1"
+            return ("openai", key, model, base) if key else ("deterministic", "", "deterministic-fallback", "")
+
+        if provider == "gemini":
+            key = self.llm_api_key or self.gemini_api_key
+            model = self.llm_model or "gemini-2.0-flash"
+            base = self.llm_base_url or "https://generativelanguage.googleapis.com/v1beta"
+            return ("gemini", key, model, base) if key else ("deterministic", "", "deterministic-fallback", "")
+
+        return ("deterministic", "", "deterministic-fallback", "")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached settings instance."""
+    return Settings()

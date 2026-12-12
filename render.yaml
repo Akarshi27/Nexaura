@@ -1,0 +1,77 @@
+services:
+  - type: web
+    name: nexaura-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_NAME
+        value: NEXAURA Enterprise IT Support Copilot
+      - key: APP_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: ALLOW_DEMO_LOGIN_HINTS
+        value: "false"
+      - key: SEED_DEMO_USERS
+        value: "false"
+      - key: SEED_SAMPLE_KB
+        value: "true"
+      - key: ENABLE_GRIDFS_BACKUP
+        value: "true"
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
+        value: nexaura_copilot
+      - key: CORS_ORIGINS
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "480"
+      - key: LLM_PROVIDER
+        value: auto
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GROK_API_KEY
+        sync: false
+      - key: CHROMA_PERSIST_DIR
+        value: ./backend/data/chroma_db
+      - key: UPLOAD_STORAGE_DIR
+        value: ./backend/data/uploads
+      - key: EMBEDDING_PROVIDER
+        value: local_deterministic
+      - key: EMBEDDING_MODEL
+        value: all-MiniLM-L6-v2
+      - key: RAG_CHUNK_SIZE
+        value: "700"
+      - key: RAG_CHUNK_OVERLAP
+        value: "120"
+      - key: RAG_TOP_K
+        value: "5"
+      - key: MAX_UPLOAD_SIZE_MB
+        value: "10"
+      - key: ALLOWED_UPLOAD_EXTENSIONS
+        value: .pdf,.docx,.txt,.md
+      - key: GRAPH_MAX_STEPS
+        value: "12"
+      - key: TOOL_TIMEOUT_SECONDS
+        value: "5"
+      - key: APPROVAL_TTL_MINUTES
+        value: "15"
+    # Optional for paid Render plans with persistent disk (recommended for zero re-indexing on restart):
+    # disk:
+    #   name: nexaura-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    # If attaching a Render disk at /var/data, override:
+    #   CHROMA_PERSIST_DIR=/var/data/chroma_db
+    #   UPLOAD_STORAGE_DIR=/var/data/uploads

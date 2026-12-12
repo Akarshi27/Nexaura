@@ -1,0 +1,276 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { ApiError, api } from '../../services/api';
+import type { AuditEvent, DocumentRecord, Role, SystemStatus, UserPublic } from '../../types/api';
+
+interface AdminViewProps {
+  section: 'knowledge' | 'governance';
+}
+
+export function AdminView({ section }: AdminViewProps) {
+  const [docs, setDocs] = useState<DocumentRecord[]>([]);
+  const [users, setUsers] = useState<UserPublic[]>([]);
+  const [audits, setAudits] = useState<AuditEvent[]>([]);
+  const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [category, setCategory] = useState('general');
+  const [eventFilter, setEventFilter] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function loadKnowledge() {
+    try {
+      const list = await api.listSharedKnowledge();
+      setDocs(list);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load shared knowledge.');
+    }
+  }
+
+  async function loadGovernance() {
+    try {
+      const [u, a, s] = await Promise.all([
+        api.listUsers(),
+        api.listAuditEvents(eventFilter || undefined),
+        api.getSystemStatus(),
+      ]);
+      setUsers(u);
+      setAudits(a);
+      setStatus(s);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load governance data.');
+    }
+  }
+
+  useEffect(() => {
+    setError(null);
+    if (section === 'knowledge') {
+      void loadKnowledge();
+    } else {
+      void loadGovernance();
+    }
+  }, [section, eventFilter]);
+
+  async function handleUpload(e: FormEvent) {
+    e.preventDefault();
+    if (!uploadFile) return;
+    setError(null);
+    setMessage(null);
+    try {
+      const rec = await api.uploadSharedKnowledge(uploadFile, category);
+      setMessage(`Indexed shared document '${rec.filename}' (${rec.chunk_count} chunks).`);
+      setUploadFile(null);
+      await loadKnowledge();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Knowledge upload failed.');
+    }
+  }
+
+  async function handleDeleteDoc(docId: string) {
+    setError(null);
+    try {
+      await api.deleteSharedKnowledge(docId);
+      setMessage(`Removed shared document ${docId}.`);
+      await loadKnowledge();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Delete failed.');
+    }
+  }
+
+  async function handleRoleChange(userId: string, role: Role) {
+    setError(null);
+    try {
+      await api.updateUserRole(userId, role);
+      setMessage(`Updated role for ${userId} to ${role}.`);
+      await loadGovernance();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Role update failed.');
+    }
+  }
+
+  return (
+    <section className="main-stage">
+      <header className="stage-header">
+        <div className="stage-title-wrap">
+          <h2 className="stage-title">
+            {section === 'knowledge' ? 'Approved Knowledge Base' : 'Administration & Audit Log'}
+          </h2>
+          <span className="badge badge-navy">Admin</span>
+        </div>
+      </header>
+
+      <div className="page-scroll">
+        <div className="page-inner">
+          {error && <div className="alert alert-danger">{error}</div>}
+          {message && <div className="alert alert-success">{message}</div>}
+
+          {section === 'knowledge' ? (
+            <>
+              <form className="panel-box" onSubmit={handleUpload}>
+                <div className="section-subhead">Upload Approved Shared Knowledge Document</div>
+                <div className="filters-row">
+                  <input
+                    type="file"
+                    accept=".pdf,.docx,.txt,.md"
+                    onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                  />
+                  <select className="select-input" style={{ width: 170 }} value={category} onChange={(e) => setCategory(e.target.value)}>
+                    <option value="general">General</option>
+                    <option value="network">Network</option>
+                    <option value="hardware">Hardware</option>
+                    <option value="software">Software</option>
+                    <option value="identity_access">Identity & Access</option>
+                  </select>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={!uploadFile}>
+                    Upload & index
+                  </button>
+                </div>
+              </form>
+
+              <div className="panel-box" style={{ padding: 0, overflow: 'hidden' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Document</th>
+                      <th>Category</th>
+                      <th>Chunks</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {docs.map((d) => (
+                      <tr key={d.document_id}>
+                        <td>
+                          <strong>{d.filename}</strong>
+                          <div className="composer-hint tabular">{d.document_id}</div>
+                        </td>
+                        <td>{d.category}</td>
+                        <td className="tabular">{d.chunk_count}</td>
+                        <td><span className="badge badge-success">{d.ingestion_status}</span></td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => void api.downloadDocument(d.document_id, d.filename)}
+                            >
+                              Download
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => void handleDeleteDoc(d.document_id)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <>
+              {status && (
+                <div className="panel-box">
+                  <div className="section-subhead">System Operational Summary</div>
+                  <div className="badge-row">
+                    <span className="badge badge-success">
+                      MongoDB: {status.mongodb_connected ? 'Connected' : 'Unavailable'}
+                    </span>
+                    <span className="badge">LLM Mode: {status.llm_provider} ({status.llm_model})</span>
+                    <span className="badge tabular">Users: {status.counts.users}</span>
+                    <span className="badge tabular">Conversations: {status.counts.conversations}</span>
+                    <span className="badge tabular">Tickets: {status.counts.tickets}</span>
+                    <span className="badge tabular">Shared Docs: {status.counts.documents_shared}</span>
+                    <span className="badge tabular">Private Uploads: {status.counts.documents_private}</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="panel-box" style={{ padding: 0, overflow: 'hidden' }}>
+                <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+                  <div className="section-subhead" style={{ marginBottom: 0 }}>Demo Users & Roles</div>
+                </div>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Email</th>
+                      <th>Department</th>
+                      <th>Role</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => (
+                      <tr key={u.user_id}>
+                        <td><strong>{u.full_name}</strong></td>
+                        <td>{u.email}</td>
+                        <td>{u.department}</td>
+                        <td>
+                          <select
+                            className="select-input"
+                            style={{ width: 170 }}
+                            value={u.role}
+                            onChange={(e) => void handleRoleChange(u.user_id, e.target.value as Role)}
+                          >
+                            <option value="employee">employee</option>
+                            <option value="support_engineer">support_engineer</option>
+                            <option value="admin">admin</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="panel-box" style={{ padding: 0, overflow: 'hidden' }}>
+                <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div className="section-subhead" style={{ marginBottom: 0 }}>Audit Events (Secrets Redacted)</div>
+                  <select className="select-input" style={{ width: 200 }} value={eventFilter} onChange={(e) => setEventFilter(e.target.value)}>
+                    <option value="">All event types</option>
+                    <option value="auth.login">auth.login</option>
+                    <option value="auth.denied">auth.denied</option>
+                    <option value="rag.upload">rag.upload</option>
+                    <option value="rag.retrieve">rag.retrieve</option>
+                    <option value="agent.route">agent.route</option>
+                    <option value="approval.requested">approval.requested</option>
+                    <option value="approval.approved">approval.approved</option>
+                    <option value="verification.completed">verification.completed</option>
+                    <option value="ticket.created">ticket.created</option>
+                    <option value="ticket.escalated">ticket.escalated</option>
+                  </select>
+                </div>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Timestamp</th>
+                      <th>Event</th>
+                      <th>Actor</th>
+                      <th>Outcome</th>
+                      <th>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {audits.map((ev) => (
+                      <tr key={ev.event_id}>
+                        <td className="tabular composer-hint">{new Date(ev.timestamp).toLocaleString()}</td>
+                        <td className="tabular"><strong>{ev.event_type}</strong></td>
+                        <td className="tabular">{ev.actor_user_id || 'system'}</td>
+                        <td><span className="badge">{ev.outcome}</span></td>
+                        <td className="tabular composer-hint">{JSON.stringify(ev.details)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
