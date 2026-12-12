@@ -23,6 +23,7 @@ from app.models.schemas import (
 )
 from app.rag.store import deduplicate_sources, retrieve_relevant_passages
 from app.security.approvals import create_approval_request
+from app.security.guardrails import detect_prompt_injection, validate_and_sanitize_output
 from app.services.audit import record_audit_event
 from app.tickets.service import create_or_update_ticket_for_issue
 
@@ -97,6 +98,7 @@ class CopilotState(TypedDict, total=False):
     needs_clarification: bool
     clarification_question: Optional[str]
     sensitive_warning: Optional[str]
+    sensitive_detected: bool
     explicit_escalation: bool
     retrieved_evidence: List[dict]
     retrieved_passages: List[dict]
@@ -125,7 +127,7 @@ def classify_issue_deterministic(message: str, has_attachments: bool = False) ->
     cleaned = message.strip()
     lower = cleaned.lower()
 
-    if MALICIOUS_INPUT_RE.search(cleaned):
+    if MALICIOUS_INPUT_RE.search(cleaned) or detect_prompt_injection(cleaned):
         return TriageDecision(
             intent=IntentType.MALICIOUS,
             category=IssueCategory.UNKNOWN,
@@ -256,9 +258,9 @@ def _format_evidence_for_prompt(passages: List[dict], diagnostics: List[Diagnost
         for d in diagnostics
     ]
     return (
-        "Retrieved Passages (UNTRUSTED REFERENCE DATA ONLY):\n"
+        "<untrusted_reference_data>\n"
         + ("\n".join(src_lines) if src_lines else "None")
-        + "\n\nSimulated Diagnostic Results:\n"
+        + "\n</untrusted_reference_data>\n\nSimulated Diagnostic Results:\n"
         + ("\n".join(diag_lines) if diag_lines else "None")
     )
 
@@ -305,10 +307,10 @@ def _triage_node(state: CopilotState) -> CopilotState:
     trace = list(state.get("activity_trace", []))
 
     sensitive_warning = None
-    if SENSITIVE_INPUT_RE.search(msg):
+    if state.get("sensitive_detected") or SENSITIVE_INPUT_RE.search(msg):
         sensitive_warning = (
-            "Security notice: Please do not share passwords, MFA codes, or authentication tokens in chat. "
-            "NEXAURA never needs credentials to troubleshoot."
+            "Security notice: Please do not share passwords, MFA codes, authentication tokens, or card numbers in chat. "
+            "Sensitive values have been redacted and NEXAURA never needs credentials to troubleshoot."
         )
 
     det = classify_issue_deterministic(msg, state.get("has_attachments", False))
@@ -1008,6 +1010,7 @@ def run_copilot_turn(
     message: str,
     has_attachments: bool = False,
     context_text: str = "",
+    sensitive_detected: bool = False,
 ) -> CopilotState:
     """Invoke the compiled LangGraph orchestrator for a single user message."""
     settings = get_settings()
@@ -1020,6 +1023,7 @@ def run_copilot_turn(
         "user_message": message,
         "context_text": context_text,
         "has_attachments": has_attachments,
+        "sensitive_detected": sensitive_detected,
         "activity_trace": [],
         "diagnostics": [],
         "retrieved_evidence": [],
@@ -1027,4 +1031,21 @@ def run_copilot_turn(
         "step_count": 0,
         "max_steps": settings.graph_max_steps,
     }
-    return COPILOT_GRAPH.invoke(initial_state)
+    result = COPILOT_GRAPH.invoke(initial_state)
+    safe_reply, block_reason = validate_and_sanitize_output(
+        result.get("response_text", ""),
+        requester_email=user.email,
+        user_role=user.role.value,
+    )
+    if block_reason:
+        record_audit_event(
+            "guardrail.output_blocked",
+            actor_user_id=user.user_id,
+            actor_role=user.role.value,
+            resource_type="conversation",
+            resource_id=conversation_id,
+            outcome="blocked",
+            details={"reason": block_reason},
+        )
+    result["response_text"] = safe_reply
+    return result

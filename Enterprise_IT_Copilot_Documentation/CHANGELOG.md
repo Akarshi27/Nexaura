@@ -36,6 +36,15 @@
 
 ## Implementation entries
 
+### 2026-12-12 — Phase 4: Multi-Layer Guardrails, Secret/PII Redaction & Rate Limits
+- **Status:** Verified
+- **Summary:** Created `backend/app/security/guardrails.py` and wired 6 defense-in-depth guardrail layers across auth, chat, RAG ingestion, specialist tools, approvals, and ticket persistence: (1) prompt injection pattern + LLM intent detection and `<untrusted_reference_data>` framing for user messages, uploaded files, and retrieved passages; (2) password, OTP/MFA code, token/JWT/API key, SSN, and Luhn-validated credit/debit card redaction before DB storage, LLM calls, logging, or ticket creation; (3) workplace IT scope enforcement; (4) output safety checks preventing system prompt/key leaks, cross-user email leakage, and unsafe/destructive commands; (5) backend enforcement preventing employees from checking or approving entitlement syncs for other users; (6) configurable message-length limit (`MAX_CHAT_MESSAGE_CHARS`) and sliding-window rate limits (`CHAT_RATE_LIMIT_PER_MINUTE`, `LOGIN_RATE_LIMIT_PER_MINUTE`) with audit logging.
+- **Files added:** `backend/app/security/guardrails.py`, `backend/tests/test_guardrails.py`
+- **Files modified:** `backend/app/core/config.py`, `backend/app/core/logging.py`, `backend/app/api/auth.py`, `backend/app/api/conversations.py`, `backend/app/rag/store.py`, `backend/app/orchestration/graph.py`, `backend/app/agents/specialists.py`, `backend/app/security/approvals.py`, `backend/app/tickets/service.py`, `backend/tests/conftest.py`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** `ruff check app` (0 errors), `pytest -v` (`32 passed` in 70.73s), `npm test` (`7/7 passed`), `npm run build` (`0` errors).
+- **Decisions:** Redacted user messages via `sanitize_and_detect_secrets()` in `conversations.py` before both persistence and `run_copilot_turn()` while passing `sensitive_detected=True` so the user receives a security notice without the raw secret ever reaching MongoDB, tickets, or Gemini.
+- **Next:** Phase 5 — Four roles (`super_admin`), strict RBAC table, knowledge UPDATE endpoint, personal access codes (`EMP-`, `SUP-`, `ADM-`, `SA-`), and role-tailored dashboards.
+
 ### 2026-12-12 — Phase 3: 53-Document Northstar Knowledge Base & Smart Seeding
 - **Status:** Verified
 - **Summary:** Authored 53 detailed Markdown knowledge base documents (600–875 words each) under `Enterprise_IT_Copilot_Documentation/sample_knowledge_base/` covering Network (8), Hardware (11), Software (10), Identity & Access (8), Security (10), and Service Desk (6), each containing title, category, owner, version, symptoms with realistic user phrasings, clarifying questions, step-by-step resolution with expected results, escalation rules, priority guidance, and related documents. Upgraded `seed_sample_knowledge_base()` to parse category metadata dynamically from each file, detect edits via SHA-256 `content_hash` and re-index automatically, and persist admin deletions in `deleted_seed_documents` so deleted KB files never return after restart.

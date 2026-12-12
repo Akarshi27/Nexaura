@@ -8,23 +8,54 @@ from typing import Any
 
 
 SENSITIVE_KEY_PATTERN = re.compile(
-    r"(password|passwd|secret|token|api_key|apikey|x-goog-api-key|authorization|otp|mfa_code|recovery_code|mongodb_uri|connection_string)",
+    r"(password|passwd|secret|token|api_key|apikey|x-goog-api-key|authorization|otp|mfa_code|recovery_code|mongodb_uri|connection_string|card_number|access_code)",
     re.IGNORECASE,
 )
 BEARER_PATTERN = re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
 GOOGLE_API_KEY_PATTERN = re.compile(r"AIza[0-9A-Za-z\-_]{20,}")
+JWT_PATTERN = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
 INLINE_SECRET_PATTERN = re.compile(
-    r"(?i)\b(password|passwd|otp|mfa(?:\s+code)?|token|api_key|secret)\b\s*(?:[:=]|is)\s*([^\s,;]+)"
+    r"(?i)\b(password|passwd|pwd|passphrase|otp|mfa(?:\s+code)?|2fa(?:\s+code)?|verification\s+code|pin|token|api_key|secret)\b\s*(?:[:=]|is)\s*([^\s,;]+)"
 )
+CARD_NUMBER_PATTERN = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
+SSN_PATTERN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 MONGO_URI_CRED_PATTERN = re.compile(r"(mongodb(?:\+srv)?://[^:/\s]+:)([^@/\s]+)(@)", re.IGNORECASE)
 
 
+def _passes_luhn(digits: str) -> bool:
+    if not (13 <= len(digits) <= 19) or not digits.isdigit():
+        return False
+    total = 0
+    reverse_digits = digits[::-1]
+    for idx, ch in enumerate(reverse_digits):
+        n = int(ch)
+        if idx % 2 == 1:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
 def redact_text(value: str) -> str:
-    """Redact bearer tokens, URI credentials, and inline credential patterns from free-form strings."""
+    """Redact bearer tokens, API keys, JWTs, URI credentials, passwords/OTPs, SSNs, and card numbers."""
+    if not value:
+        return value
     cleaned = BEARER_PATTERN.sub("Bearer [REDACTED]", value)
     cleaned = GOOGLE_API_KEY_PATTERN.sub("[REDACTED_API_KEY]", cleaned)
+    cleaned = JWT_PATTERN.sub("[REDACTED_TOKEN]", cleaned)
     cleaned = MONGO_URI_CRED_PATTERN.sub(r"\1[REDACTED]\3", cleaned)
     cleaned = INLINE_SECRET_PATTERN.sub(lambda m: f"{m.group(1)} [REDACTED]", cleaned)
+    cleaned = SSN_PATTERN.sub("[REDACTED_PII]", cleaned)
+
+    def _mask_card(match: re.Match) -> str:
+        raw = match.group(0)
+        digits = re.sub(r"[ -]", "", raw)
+        if _passes_luhn(digits):
+            return "[REDACTED_CARD]"
+        return raw
+
+    cleaned = CARD_NUMBER_PATTERN.sub(_mask_card, cleaned)
     return cleaned
 
 

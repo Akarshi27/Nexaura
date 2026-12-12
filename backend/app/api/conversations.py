@@ -9,9 +9,9 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 from pydantic import BaseModel
 
 from app.auth.security import get_current_user
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError
-from app.core.logging import redact_text
 from app.models.schemas import (
     ChatTurnRequest,
     ConversationCreateRequest,
@@ -27,6 +27,7 @@ from app.models.schemas import (
 )
 from app.orchestration.graph import run_copilot_turn
 from app.rag.store import delete_document_from_gridfs, get_chroma_collection, ingest_document
+from app.security.guardrails import check_rate_limit, sanitize_and_detect_secrets
 from app.services.audit import record_audit_event
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
@@ -191,9 +192,52 @@ async def send_message(
     """Submit an employee message to the LangGraph orchestrator and persist the resulting turn."""
     db = get_db()
     conv = _require_owned_conversation(conversation_id, current_user)
-    now = utc_now_iso()
+    settings = get_settings()
+    raw_message = payload.message.strip()
+    if len(raw_message) > settings.max_chat_message_chars:
+        record_audit_event(
+            "guardrail.message_too_long",
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            resource_type="conversation",
+            resource_id=conversation_id,
+            outcome="blocked",
+            details={"length": len(raw_message), "limit": settings.max_chat_message_chars},
+            db=db,
+        )
+        raise AppError(
+            400,
+            "MESSAGE_TOO_LONG",
+            f"Message exceeds maximum allowed length of {settings.max_chat_message_chars} characters.",
+        )
 
-    safe_user_content = redact_text(payload.message.strip())
+    try:
+        check_rate_limit("chat", current_user.user_id, settings.chat_rate_limit_per_minute)
+    except AppError:
+        record_audit_event(
+            "guardrail.rate_limited",
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            resource_type="conversation",
+            resource_id=conversation_id,
+            outcome="blocked",
+            details={"limit": "chat"},
+            db=db,
+        )
+        raise
+
+    now = utc_now_iso()
+    safe_user_content, had_secrets = sanitize_and_detect_secrets(raw_message)
+    if had_secrets:
+        record_audit_event(
+            "guardrail.secret_redacted",
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role.value,
+            resource_type="conversation",
+            resource_id=conversation_id,
+            outcome="redacted",
+            db=db,
+        )
     user_msg = ConversationMessage(
         message_id=f"MSG-{uuid.uuid4().hex[:10].upper()}",
         role="user",
@@ -207,9 +251,10 @@ async def send_message(
     state = run_copilot_turn(
         conversation_id=conversation_id,
         user=current_user,
-        message=payload.message.strip(),
+        message=safe_user_content,
         has_attachments=has_attachments,
         context_text=context_text,
+        sensitive_detected=had_secrets,
     )
 
     msg_urgency = Priority(state["urgency"]) if state.get("urgency") else None

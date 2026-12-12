@@ -8,6 +8,7 @@ from pymongo.database import Database
 
 from app.core.database import get_db
 from app.core.errors import AppError
+from app.core.logging import redact_text
 from app.models.schemas import (
     DiagnosticResult,
     IssueCategory,
@@ -129,13 +130,18 @@ def create_or_update_ticket_for_issue(
 ) -> Tuple[TicketModel, bool]:
     """Create a ticket or update an existing active duplicate. Returns (ticket, was_created)."""
     target_db = db if db is not None else get_db()
+    safe_title = redact_text(payload.title.strip())
+    safe_desc = redact_text(payload.description.strip())
+    safe_summary = redact_text(conversation_summary) if conversation_summary else None
+    safe_esc_reason = redact_text(escalation_reason) if escalation_reason else None
+
     if not payload.force_new:
         existing = find_active_duplicate_ticket(
             requester.user_id,
             payload.category,
             payload.conversation_id,
-            title=payload.title,
-            description=payload.description,
+            title=safe_title,
+            description=safe_desc,
             db=target_db,
         )
         if existing:
@@ -157,14 +163,14 @@ def create_or_update_ticket_for_issue(
                 action="duplicate_ticket_merged",
                 from_status=existing.status,
                 to_status=new_status,
-                note=f"Appended follow-up evidence{priority_note}: {payload.description[:200]}",
+                note=f"Appended follow-up evidence{priority_note}: {safe_desc[:200]}",
             )
             note = TicketNote(
                 note_id=f"NOTE-{uuid.uuid4().hex[:8].upper()}",
                 author_id=requester.user_id,
                 author_name=requester.full_name,
                 author_role=requester.role,
-                content=payload.description,
+                content=safe_desc,
                 internal=False,
                 created_at=now,
             )
@@ -178,13 +184,13 @@ def create_or_update_ticket_for_issue(
                 "diagnostic_evidence": [d.model_dump() for d in merged_diags[-10:]],
             }
             if final_priority != existing.priority and payload.priority_reason:
-                update_fields["priority_reason"] = payload.priority_reason
+                update_fields["priority_reason"] = redact_text(payload.priority_reason)
             elif payload.priority_reason and not existing.priority_reason:
-                update_fields["priority_reason"] = payload.priority_reason
-            if conversation_summary:
-                update_fields["conversation_summary"] = conversation_summary
-            if escalation_reason:
-                update_fields["escalation_reason"] = escalation_reason
+                update_fields["priority_reason"] = redact_text(payload.priority_reason)
+            if safe_summary:
+                update_fields["conversation_summary"] = safe_summary
+            if safe_esc_reason:
+                update_fields["escalation_reason"] = safe_esc_reason
 
             target_db.tickets.update_one(
                 {"ticket_id": existing.ticket_id},
@@ -213,21 +219,21 @@ def create_or_update_ticket_for_issue(
     initial_status = TicketStatus.ESCALATED if escalated else TicketStatus.OPEN
     ticket = TicketModel(
         ticket_id=ticket_id,
-        title=payload.title.strip(),
-        description=payload.description.strip(),
+        title=safe_title,
+        description=safe_desc,
         category=payload.category,
         priority=payload.priority,
-        priority_reason=payload.priority_reason,
+        priority_reason=redact_text(payload.priority_reason) if payload.priority_reason else None,
         status=initial_status,
         requester_id=requester.user_id,
         requester_name=requester.full_name,
         requester_email=requester.email,
         assigned_queue=CATEGORY_QUEUE_MAP.get(payload.category, "IT Service Desk"),
         conversation_id=payload.conversation_id,
-        conversation_summary=conversation_summary,
+        conversation_summary=safe_summary,
         source_references=sources or [],
         diagnostic_evidence=diagnostics or [],
-        escalation_reason=escalation_reason,
+        escalation_reason=safe_esc_reason,
         history=[
             TicketHistoryEntry(
                 timestamp=now,
@@ -235,7 +241,7 @@ def create_or_update_ticket_for_issue(
                 actor_role=requester.role.value,
                 action="ticket_escalated" if escalated else "ticket_created",
                 to_status=initial_status,
-                note=escalation_reason or "Ticket opened.",
+                note=safe_esc_reason or "Ticket opened.",
             )
         ],
         created_at=now,
@@ -395,12 +401,13 @@ def update_ticket(
         set_fields["escalation_reason"] = payload.escalation_reason
 
     if payload.note and payload.note.strip():
+        clean_note = redact_text(payload.note.strip())
         note_obj = TicketNote(
             note_id=f"NOTE-{uuid.uuid4().hex[:8].upper()}",
             author_id=current_user.user_id,
             author_name=current_user.full_name,
             author_role=current_user.role,
-            content=payload.note.strip(),
+            content=clean_note,
             internal=bool(payload.internal_note),
             created_at=now,
         )
@@ -411,7 +418,7 @@ def update_ticket(
                 actor_id=current_user.user_id,
                 actor_role=current_user.role.value,
                 action="internal_note_added" if payload.internal_note else "note_added",
-                note="Internal note added" if payload.internal_note else payload.note.strip()[:120],
+                note="Internal note added" if payload.internal_note else clean_note[:120],
             ).model_dump()
         )
 

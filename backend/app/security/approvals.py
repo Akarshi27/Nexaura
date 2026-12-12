@@ -190,6 +190,21 @@ def decide_and_execute_approval(
         )
         raise AppError(403, "FORBIDDEN", "You are not authorized to decide this approval request.")
 
+    if approval.action_name == "request_access_entitlement_sync" and current_user.role == Role.EMPLOYEE:
+        target_email = str(approval.parameters.get("user_email", "")).lower().strip()
+        if target_email != current_user.email.lower().strip():
+            record_audit_event(
+                "guardrail.authorization_blocked",
+                actor_user_id=current_user.user_id,
+                actor_role=current_user.role.value,
+                resource_type="approval",
+                resource_id=approval_id,
+                outcome="denied",
+                details={"reason": "cross_user_entitlement_sync"},
+                db=target_db,
+            )
+            raise AppError(403, "FORBIDDEN", "Employees can only approve entitlement syncs for their own account.")
+
     # Prevent replay / re-execution
     if approval.status != ApprovalStatus.PENDING:
         record_audit_event(

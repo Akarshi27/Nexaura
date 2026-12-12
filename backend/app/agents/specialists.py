@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.models.schemas import DiagnosticResult
+from app.services.audit import record_audit_event
 from app.tools.registry import execute_readonly_tool, get_allowed_tools_for_domain
 
 
@@ -471,6 +472,13 @@ class IdentitySpecialistAgent:
             mentioned = email_match.group(1).lower()
             if mentioned != target_email:
                 if user_role == "employee":
+                    record_audit_event(
+                        "guardrail.authorization_blocked",
+                        actor_role=user_role,
+                        resource_type="identity_account",
+                        outcome="denied",
+                        details={"reason": "cross_user_identity_check", "requester": target_email},
+                    )
                     return SpecialistFinding(
                         domain=self.domain,
                         specialist_name=self.specialist_name,

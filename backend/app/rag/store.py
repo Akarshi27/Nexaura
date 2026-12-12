@@ -22,6 +22,7 @@ from app.models.schemas import DocumentRecord, DocumentScope, SourceReference, u
 from app.rag.bm25 import bm25_search, reciprocal_rank_fusion, tokenize_keywords
 from app.rag.embeddings import NexauraEmbeddingFunction, get_embedding_collection_name
 from app.rag.parser import extract_and_chunk, sanitize_filename
+from app.security.guardrails import detect_prompt_injection
 from app.services.audit import record_audit_event
 
 logger = get_logger(__name__)
@@ -253,6 +254,23 @@ def ingest_document(
     doc_title = (title or "").strip() or extract_document_title(safe_name, content)
     chunks = extract_and_chunk(safe_name, content)
     doc_id = f"DOC-{uuid.uuid4().hex[:12].upper()}"
+    target_db = db if db is not None else get_db()
+
+    injection_hits = 0
+    for ch in chunks:
+        if detect_prompt_injection(ch.text):
+            injection_hits += 1
+        ch.text = sanitize_untrusted_excerpt(ch.text)
+    if injection_hits:
+        record_audit_event(
+            "guardrail.document_injection_sanitized",
+            actor_user_id=owner_user_id,
+            resource_type="document",
+            resource_id=doc_id,
+            outcome="sanitized",
+            details={"filename": safe_name, "scope": scope.value, "sanitized_chunks": injection_hits},
+            db=target_db,
+        )
 
     settings = get_settings()
     storage_dir = settings.resolved_upload_path / scope.value

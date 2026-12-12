@@ -76,6 +76,9 @@ class Settings(BaseSettings):
     graph_max_steps: int = Field(default=12, ge=3, le=30)
     tool_timeout_seconds: int = Field(default=5, ge=1, le=30)
     approval_ttl_minutes: int = Field(default=15, ge=1, le=120)
+    max_chat_message_chars: int = Field(default=4000, ge=200, le=20000)
+    chat_rate_limit_per_minute: int = Field(default=30, ge=1, le=1000)
+    login_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
 
     @property
     def is_production(self) -> bool:

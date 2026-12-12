@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.database import ensure_indexes, get_db, get_mongo_client, set_database_override
 from app.main import create_app
 from app.rag.store import seed_sample_knowledge_base, set_chroma_path_override
+from app.security.guardrails import reset_rate_limits
 from app.tools.base import SIM_STATE
 
 
@@ -42,9 +43,11 @@ def test_env_setup():
 def reset_sim_and_llm():
     SIM_STATE.reset()
     set_force_llm_failure(False)
+    reset_rate_limits()
     yield
     SIM_STATE.reset()
     set_force_llm_failure(False)
+    reset_rate_limits()
 
 
 @pytest.fixture()

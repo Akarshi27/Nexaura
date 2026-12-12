@@ -4,7 +4,7 @@ import re
 import uuid
 from typing import List
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from app.auth.security import create_access_token, get_current_user, hash_password, verify_password
@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.models.schemas import LoginRequest, Role, SignupRequest, TokenResponse, UserPublic, utc_now_iso
+from app.security.guardrails import check_rate_limit
 from app.services.audit import record_audit_event
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -64,8 +65,15 @@ def _validate_signup_constraints(payload: SignupRequest) -> tuple[str, str]:
 
 
 @router.post("/signup", response_model=TokenResponse)
-async def signup(payload: SignupRequest) -> TokenResponse:
+async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
     """Register a new employee account with validated email and password constraints."""
+    settings = get_settings()
+    client_ip = request.client.host if request.client else "unknown"
+    try:
+        check_rate_limit("login", f"{client_ip}:signup", settings.login_rate_limit_per_minute)
+    except AppError:
+        record_audit_event("guardrail.rate_limited", outcome="blocked", details={"limit": "signup", "ip": client_ip})
+        raise
     name, email_normalized = _validate_signup_constraints(payload)
     db = get_db()
     if db.users.find_one({"email": email_normalized}):
@@ -107,10 +115,21 @@ async def signup(payload: SignupRequest) -> TokenResponse:
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(payload: LoginRequest) -> TokenResponse:
+async def login(payload: LoginRequest, request: Request) -> TokenResponse:
     """Authenticate user by email and password and issue a signed JWT."""
-    db = get_db()
+    settings = get_settings()
+    client_ip = request.client.host if request.client else "unknown"
     email_normalized = payload.email.strip().lower()
+    try:
+        check_rate_limit("login", f"{client_ip}:{email_normalized}", settings.login_rate_limit_per_minute)
+    except AppError:
+        record_audit_event(
+            "guardrail.rate_limited",
+            outcome="blocked",
+            details={"limit": "login", "email": email_normalized},
+        )
+        raise
+    db = get_db()
     user_doc = db.users.find_one({"email": email_normalized})
     if not user_doc or not verify_password(payload.password, user_doc.get("password_hash", "")):
         record_audit_event(
