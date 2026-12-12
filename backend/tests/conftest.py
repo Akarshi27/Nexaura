@@ -57,8 +57,11 @@ def client(test_env_setup):
         yield c
 
 
-def auth_headers(client: TestClient, email: str, password: str) -> dict:
-    resp = client.post("/api/auth/login", json={"email": email, "password": password})
+def auth_headers(client: TestClient, email: str, password: str, access_code: str) -> dict:
+    resp = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": password, "access_code": access_code},
+    )
     assert resp.status_code == 200, resp.text
     token = resp.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
@@ -67,22 +70,28 @@ def auth_headers(client: TestClient, email: str, password: str) -> dict:
 @pytest.fixture()
 def employee_alex_headers(client: TestClient) -> dict:
     u = DEMO_SEED_USERS[0]
-    return auth_headers(client, u["email"], u["demo_password"])
+    return auth_headers(client, u["email"], u["demo_password"], u["demo_access_code"])
 
 
 @pytest.fixture()
 def employee_maya_headers(client: TestClient) -> dict:
     u = DEMO_SEED_USERS[1]
-    return auth_headers(client, u["email"], u["demo_password"])
+    return auth_headers(client, u["email"], u["demo_password"], u["demo_access_code"])
 
 
 @pytest.fixture()
 def engineer_headers(client: TestClient) -> dict:
     u = DEMO_SEED_USERS[2]
-    return auth_headers(client, u["email"], u["demo_password"])
+    return auth_headers(client, u["email"], u["demo_password"], u["demo_access_code"])
 
 
 @pytest.fixture()
 def admin_headers(client: TestClient) -> dict:
     u = DEMO_SEED_USERS[3]
-    return auth_headers(client, u["email"], u["demo_password"])
+    return auth_headers(client, u["email"], u["demo_password"], u["demo_access_code"])
+
+
+@pytest.fixture()
+def super_admin_headers(client: TestClient) -> dict:
+    u = DEMO_SEED_USERS[4]
+    return auth_headers(client, u["email"], u["demo_password"], u["demo_access_code"])

@@ -177,7 +177,7 @@ def decide_and_execute_approval(
     approval = ApprovalRequestModel(**{k: v for k, v in doc.items() if k != "_id"})
 
     # Ownership / role authorization check
-    if approval.user_id != current_user.user_id and current_user.role not in {Role.SUPPORT_ENGINEER, Role.ADMIN}:
+    if approval.user_id != current_user.user_id and current_user.role not in {Role.SUPPORT_ENGINEER, Role.ADMIN, Role.SUPER_ADMIN}:
         record_audit_event(
             "approval.blocked",
             actor_user_id=current_user.user_id,

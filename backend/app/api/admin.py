@@ -1,25 +1,50 @@
-"""Admin endpoints for user role governance, audit inspection, and system status."""
+"""Admin and Super Admin endpoints for user/access-code governance, audit inspection, and system status."""
 
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, Query
 
 from app.agents.llm import llm_adapter
+from app.auth.access_codes import (
+    backfill_missing_access_codes,
+    issue_access_code,
+    reissue_user_access_code,
+)
 from app.auth.security import require_roles
 from app.core.config import get_settings
 from app.core.database import check_mongo_health, get_db
 from app.core.errors import AppError
-from app.models.schemas import AuditEvent, Role, RoleUpdateRequest, UserPublic
+from app.models.schemas import (
+    AccessCodeIssueRequest,
+    AccessCodeIssuedResponse,
+    AccessCodeSummary,
+    AuditEvent,
+    Role,
+    RoleUpdateRequest,
+    UserPublic,
+)
 from app.services.audit import record_audit_event
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
+MANAGED_BY_ADMIN_ROLES = {Role.EMPLOYEE, Role.SUPPORT_ENGINEER}
+
+
+def _require_can_manage_role(actor: UserPublic, target_role: Role, new_role: Role | None = None) -> None:
+    """Admins can only manage employees and engineers; super_admin can manage everyone."""
+    if actor.role == Role.SUPER_ADMIN:
+        return
+    if target_role not in MANAGED_BY_ADMIN_ROLES:
+        raise AppError(403, "FORBIDDEN", "Admins can only manage employee and support engineer accounts.")
+    if new_role is not None and new_role not in MANAGED_BY_ADMIN_ROLES:
+        raise AppError(403, "FORBIDDEN", "Only a Super Admin can assign admin or super admin roles.")
+
 
 @router.get("/users", response_model=List[UserPublic])
 async def list_users(
-    _: UserPublic = Depends(require_roles(Role.ADMIN)),
+    _: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
 ) -> List[UserPublic]:
-    """List all users (admin only)."""
+    """List users (admin and super admin)."""
     db = get_db()
     docs = db.users.find().sort("created_at", 1)
     return [
@@ -29,6 +54,8 @@ async def list_users(
             full_name=d["full_name"],
             department=d["department"],
             role=Role(d["role"]),
+            assigned_queues=d.get("assigned_queues", []),
+            access_code_hint=d.get("access_code_hint"),
             is_active=d.get("is_active", True),
             created_at=d["created_at"],
         )
@@ -40,16 +67,21 @@ async def list_users(
 async def update_user_role(
     user_id: str,
     payload: RoleUpdateRequest,
-    current_admin: UserPublic = Depends(require_roles(Role.ADMIN)),
+    current_admin: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
 ) -> UserPublic:
-    """Update a user's RBAC role (admin only)."""
+    """Update a user's RBAC role and optional engineer queues within caller's authority."""
     db = get_db()
     target = db.users.find_one({"user_id": user_id})
     if not target:
         raise AppError(404, "USER_NOT_FOUND", "User not found.")
 
-    previous_role = target["role"]
-    db.users.update_one({"user_id": user_id}, {"$set": {"role": payload.role.value}})
+    previous_role = Role(target["role"])
+    _require_can_manage_role(current_admin, previous_role, payload.role)
+
+    update_fields: Dict[str, Any] = {"role": payload.role.value}
+    if payload.assigned_queues is not None:
+        update_fields["assigned_queues"] = payload.assigned_queues
+    db.users.update_one({"user_id": user_id}, {"$set": update_fields})
     updated = db.users.find_one({"user_id": user_id})
 
     record_audit_event(
@@ -58,7 +90,7 @@ async def update_user_role(
         actor_role=current_admin.role.value,
         resource_type="user",
         resource_id=user_id,
-        details={"previous_role": previous_role, "new_role": payload.role.value},
+        details={"previous_role": previous_role.value, "new_role": payload.role.value},
     )
     return UserPublic(
         user_id=updated["user_id"],
@@ -66,18 +98,96 @@ async def update_user_role(
         full_name=updated["full_name"],
         department=updated["department"],
         role=Role(updated["role"]),
+        assigned_queues=updated.get("assigned_queues", []),
+        access_code_hint=updated.get("access_code_hint"),
         is_active=updated.get("is_active", True),
         created_at=updated["created_at"],
     )
+
+
+@router.get("/access-codes", response_model=List[AccessCodeSummary])
+async def list_access_codes(
+    current_admin: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
+) -> List[AccessCodeSummary]:
+    """List issued access codes (hashes never exposed; admins see employee/engineer codes only)."""
+    db = get_db()
+    query: Dict[str, Any] = {}
+    if current_admin.role == Role.ADMIN:
+        query["role"] = {"$in": [Role.EMPLOYEE.value, Role.SUPPORT_ENGINEER.value]}
+    docs = db.access_codes.find(query).sort("created_at", -1)
+    return [
+        AccessCodeSummary(
+            code_id=d["code_id"],
+            role=Role(d["role"]),
+            code_hint=d["code_hint"],
+            status=d["status"],
+            assigned_user_id=d.get("assigned_user_id"),
+            assigned_email=d.get("assigned_email"),
+            assigned_queues=d.get("assigned_queues", []),
+            created_at=d["created_at"],
+            used_at=d.get("used_at"),
+        )
+        for d in docs
+    ]
+
+
+@router.post("/access-codes", response_model=AccessCodeIssuedResponse)
+async def create_access_code(
+    payload: AccessCodeIssueRequest,
+    current_admin: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
+) -> AccessCodeIssuedResponse:
+    """Issue a new single-use signup access code (plaintext returned once)."""
+    _require_can_manage_role(current_admin, payload.role, payload.role)
+    return issue_access_code(
+        role=payload.role,
+        actor=current_admin,
+        assigned_email=payload.assigned_email,
+        assigned_queues=payload.assigned_queues,
+        status="unused",
+    )
+
+
+@router.post("/users/{user_id}/reissue-code", response_model=AccessCodeIssuedResponse)
+async def reissue_code_for_user(
+    user_id: str,
+    current_admin: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
+) -> AccessCodeIssuedResponse:
+    """Revoke existing code and issue a new personal access code for a user (plaintext shown once)."""
+    db = get_db()
+    target = db.users.find_one({"user_id": user_id})
+    if not target:
+        raise AppError(404, "USER_NOT_FOUND", "User not found.")
+    _require_can_manage_role(current_admin, Role(target["role"]))
+    return reissue_user_access_code(target_user_id=user_id, actor=current_admin, db=db)
+
+
+@router.post("/access-codes/backfill", response_model=List[AccessCodeIssuedResponse])
+async def backfill_codes(
+    current_admin: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
+) -> List[AccessCodeIssuedResponse]:
+    """One-time issuance of personal access codes for legacy DB users missing one."""
+    db = get_db()
+    if current_admin.role == Role.ADMIN:
+        # Admins may only backfill employees and engineers
+        issued: List[AccessCodeIssuedResponse] = []
+        for u in db.users.find(
+            {
+                "role": {"$in": [Role.EMPLOYEE.value, Role.SUPPORT_ENGINEER.value]},
+                "$or": [{"access_code_hash": {"$exists": False}}, {"access_code_hash": ""}],
+            }
+        ):
+            issued.append(reissue_user_access_code(target_user_id=u["user_id"], actor=current_admin, db=db))
+        return issued
+    return backfill_missing_access_codes(actor=current_admin, db=db)
 
 
 @router.get("/audit-events", response_model=List[AuditEvent])
 async def list_audit_events(
     limit: int = Query(default=100, ge=1, le=500),
     event_type: str | None = Query(default=None),
-    _: UserPublic = Depends(require_roles(Role.ADMIN)),
+    _: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
 ) -> List[AuditEvent]:
-    """List recent audit events (admin only)."""
+    """List recent audit events (admin and super admin)."""
     db = get_db()
     query: Dict[str, Any] = {}
     if event_type:
@@ -88,7 +198,7 @@ async def list_audit_events(
 
 @router.get("/system-status", response_model=Dict[str, Any])
 async def get_system_status(
-    _: UserPublic = Depends(require_roles(Role.ADMIN)),
+    _: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
 ) -> Dict[str, Any]:
     """Return operational summary for administrators."""
     db = get_db()

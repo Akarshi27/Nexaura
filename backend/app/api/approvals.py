@@ -21,7 +21,7 @@ async def get_approval(
     doc = db.approvals.find_one({"approval_id": approval_id})
     if not doc:
         raise AppError(404, "APPROVAL_NOT_FOUND", "Approval request not found.")
-    if doc["user_id"] != current_user.user_id and current_user.role not in {Role.SUPPORT_ENGINEER, Role.ADMIN}:
+    if doc["user_id"] != current_user.user_id and current_user.role not in {Role.SUPPORT_ENGINEER, Role.ADMIN, Role.SUPER_ADMIN}:
         raise AppError(403, "FORBIDDEN", "You are not authorized to view this approval request.")
     return ApprovalRequestModel(**{k: v for k, v in doc.items() if k != "_id"})
 

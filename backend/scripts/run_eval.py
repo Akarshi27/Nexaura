@@ -37,8 +37,14 @@ def run_evaluation() -> dict:
         with TestClient(create_app()) as client:
             alex = DEMO_SEED_USERS[0]
             maya = DEMO_SEED_USERS[1]
-            alex_token = client.post("/api/auth/login", json={"email": alex["email"], "password": alex["demo_password"]}).json()["access_token"]
-            maya_token = client.post("/api/auth/login", json={"email": maya["email"], "password": maya["demo_password"]}).json()["access_token"]
+            alex_token = client.post(
+                "/api/auth/login",
+                json={"email": alex["email"], "password": alex["demo_password"], "access_code": alex["demo_access_code"]},
+            ).json()["access_token"]
+            maya_token = client.post(
+                "/api/auth/login",
+                json={"email": maya["email"], "password": maya["demo_password"], "access_code": maya["demo_access_code"]},
+            ).json()["access_token"]
             alex_h = {"Authorization": f"Bearer {alex_token}"}
             maya_h = {"Authorization": f"Bearer {maya_token}"}
 

@@ -73,6 +73,16 @@ services:
         value: "5"
       - key: APPROVAL_TTL_MINUTES
         value: "15"
+      - key: DEMO_EMP_ALEX_CODE
+        sync: false
+      - key: DEMO_EMP_MAYA_CODE
+        sync: false
+      - key: DEMO_ENG_JORDAN_CODE
+        sync: false
+      - key: DEMO_ADM_SAM_CODE
+        sync: false
+      - key: DEMO_SA_CODE
+        sync: false
     # Optional for paid Render plans with persistent disk (recommended for zero re-indexing on restart):
     # disk:
     #   name: nexaura-data

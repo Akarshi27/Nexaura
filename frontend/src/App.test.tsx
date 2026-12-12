@@ -93,6 +93,7 @@ describe('NEXAURA UI components', () => {
     render(<LoginView onLoginSuccess={vi.fn()} />);
     expect(screen.getByText(/Create your account/i)).toBeTruthy();
     expect(screen.getByText(/8\+ chars/i)).toBeTruthy();
+    expect(screen.getByLabelText(/Access code/i)).toBeTruthy();
     expect(screen.getByText(/Already have an account\?/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Sign in/i }));

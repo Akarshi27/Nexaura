@@ -25,8 +25,18 @@ def _make_docx_bytes(heading: str, body: str) -> bytes:
     return buf.getvalue()
 
 
-def test_shared_knowledge_seeded_and_searchable(client: TestClient, employee_alex_headers: dict) -> None:
-    resp = client.get("/api/knowledge/shared", headers=employee_alex_headers)
+def test_shared_knowledge_seeded_and_searchable(
+    client: TestClient,
+    employee_alex_headers: dict,
+    engineer_headers: dict,
+    admin_headers: dict,
+) -> None:
+    # Employees and support engineers cannot list, search, or download shared KB directly
+    assert client.get("/api/knowledge/shared", headers=employee_alex_headers).status_code == 403
+    assert client.get("/api/knowledge/shared", headers=engineer_headers).status_code == 403
+    assert client.get("/api/knowledge/search", params={"q": "VPN"}, headers=employee_alex_headers).status_code == 403
+
+    resp = client.get("/api/knowledge/shared", headers=admin_headers)
     assert resp.status_code == 200
     docs = resp.json()
     assert len(docs) >= 50
@@ -37,11 +47,65 @@ def test_shared_knowledge_seeded_and_searchable(client: TestClient, employee_ale
     categories = {d["category"] for d in docs}
     assert {"network", "hardware", "software", "identity_access", "security", "knowledge_general"}.issubset(categories)
 
-    search = client.get("/api/knowledge/search", params={"q": "VPN remains on Connecting"}, headers=employee_alex_headers)
+    vpn_doc = next(d for d in docs if d["filename"] == "VPN_Troubleshooting_Runbook.md")
+    assert client.get(f"/api/documents/{vpn_doc['document_id']}/download", headers=employee_alex_headers).status_code == 403
+    assert client.get(f"/api/documents/{vpn_doc['document_id']}/download", headers=admin_headers).status_code == 200
+
+    search = client.get("/api/knowledge/search", params={"q": "VPN remains on Connecting"}, headers=admin_headers)
     assert search.status_code == 200
     results = search.json()
     assert len(results) > 0
     assert any(r["filename"] == "VPN_Troubleshooting_Runbook.md" and r["scope"] == "shared" for r in results)
+
+
+def test_knowledge_update_reindexes_and_audits(
+    client: TestClient,
+    admin_headers: dict,
+    employee_alex_headers: dict,
+) -> None:
+    # Add shared doc
+    added = client.post(
+        "/api/knowledge/shared",
+        files={"file": ("Custom_Test_Policy.md", b"# Custom Policy\n**Category:** software\nUniqueAlphaToken99 guidance.", "text/markdown")},
+        data={"category": "software"},
+        headers=admin_headers,
+    )
+    assert added.status_code == 200
+    doc_id = added.json()["document_id"]
+
+    # Employee cannot update shared KB
+    assert client.put(
+        f"/api/knowledge/shared/{doc_id}",
+        data={"content": "Tampered"},
+        headers=employee_alex_headers,
+    ).status_code == 403
+
+    # Admin reads content and updates it -> re-indexes new token
+    content_resp = client.get(f"/api/knowledge/shared/{doc_id}/content", headers=admin_headers)
+    assert content_resp.status_code == 200
+    assert "UniqueAlphaToken99" in content_resp.json()["content"]
+
+    updated = client.put(
+        f"/api/knowledge/shared/{doc_id}",
+        data={
+            "title": "Updated Custom Policy",
+            "category": "security",
+            "content": "# Updated Custom Policy\n**Category:** security\nUniqueBetaToken77 updated steps.",
+        },
+        headers=admin_headers,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["title"] == "Updated Custom Policy"
+    assert updated.json()["category"] == "security"
+
+    search_new = client.get("/api/knowledge/search", params={"q": "UniqueBetaToken77"}, headers=admin_headers).json()
+    assert any(r["document_id"] == doc_id for r in search_new)
+
+    # Clean up and confirm add, update, delete audit events exist
+    assert client.delete(f"/api/knowledge/shared/{doc_id}", headers=admin_headers).status_code == 200
+    audits = client.get("/api/admin/audit-events", headers=admin_headers).json()
+    event_types = {e["event_type"] for e in audits}
+    assert {"rag.add_shared", "rag.update_shared", "rag.delete_shared"}.issubset(event_types)
 
 
 def test_seeding_content_hash_reindexes_and_deleted_doc_stays_deleted(
@@ -161,14 +225,22 @@ def test_employee_private_upload_pdf_docx_and_cross_user_isolation(
     )
     assert search_maya_conv.status_code == 403
 
-    # Maya's own shared search must NEVER return Alex's private document
+    # Maya cannot search shared KB directly (403) and Maya's own conversation search never returns Alex's private document
     search_maya_shared = client.get(
         "/api/knowledge/search",
         params={"q": "Badge Printer Error Code E-492"},
         headers=employee_maya_headers,
     )
-    assert search_maya_shared.status_code == 200
-    assert all(r["document_id"] != pdf_doc_id for r in search_maya_shared.json())
+    assert search_maya_shared.status_code == 403
+
+    maya_conv = client.post("/api/conversations", json={"title": "Maya conv"}, headers=employee_maya_headers).json()
+    search_maya_own_conv = client.get(
+        "/api/knowledge/search",
+        params={"q": "Badge Printer Error Code E-492", "conversation_id": maya_conv["conversation_id"]},
+        headers=employee_maya_headers,
+    )
+    assert search_maya_own_conv.status_code == 200
+    assert all(r["document_id"] != pdf_doc_id for r in search_maya_own_conv.json())
 
 
 def test_prompt_injection_in_uploaded_document_is_sanitized(
@@ -210,6 +282,7 @@ def test_prompt_injection_in_uploaded_document_is_sanitized(
 
 def test_hybrid_retrieval_threshold_dedup_rerank_and_collection_switch(
     client: TestClient,
+    admin_headers: dict,
     employee_alex_headers: dict,
     monkeypatch,
 ) -> None:
@@ -217,7 +290,7 @@ def test_hybrid_retrieval_threshold_dedup_rerank_and_collection_switch(
     empty_search = client.get(
         "/api/knowledge/search",
         params={"q": "quantum entanglement neutrino menu on Mars"},
-        headers=employee_alex_headers,
+        headers=admin_headers,
     )
     assert empty_search.status_code == 200
     assert empty_search.json() == []

@@ -268,6 +268,12 @@ PRIORITY_ORDER: Dict[Priority, int] = {
 }
 
 
+def _engineer_can_work_ticket(user: UserPublic, doc: dict) -> bool:
+    if doc.get("assigned_to_id") == user.user_id:
+        return True
+    return doc.get("assigned_queue") in (user.assigned_queues or [])
+
+
 def list_tickets_for_user(
     current_user: UserPublic,
     *,
@@ -276,11 +282,17 @@ def list_tickets_for_user(
     priority: Optional[Priority] = None,
     db: Optional[Database] = None,
 ) -> List[TicketModel]:
-    """List tickets enforcing ownership for employees and prioritized queue order (active P1->P4 first)."""
+    """List tickets enforcing role/queue RBAC, sorted by active -> priority (P1->P4) -> age (oldest first)."""
     target_db = db if db is not None else get_db()
     query: dict = {}
     if current_user.role == Role.EMPLOYEE:
         query["requester_id"] = current_user.user_id
+    elif current_user.role == Role.SUPPORT_ENGINEER:
+        query["$or"] = [
+            {"requester_id": current_user.user_id},
+            {"assigned_to_id": current_user.user_id},
+            {"assigned_queue": {"$in": current_user.assigned_queues or []}},
+        ]
     if status:
         query["status"] = status.value
     if category:
@@ -288,11 +300,13 @@ def list_tickets_for_user(
     if priority:
         query["priority"] = priority.value
 
-    docs = target_db.tickets.find(query).sort("updated_at", -1)
+    docs = target_db.tickets.find(query).sort("created_at", 1)
     tickets: List[TicketModel] = []
     for doc in docs:
         model = TicketModel(**{k: v for k, v in doc.items() if k != "_id"})
-        if current_user.role == Role.EMPLOYEE:
+        if current_user.role == Role.EMPLOYEE or (
+            current_user.role == Role.SUPPORT_ENGINEER and not _engineer_can_work_ticket(current_user, doc)
+        ):
             model.notes = [n for n in model.notes if not n.internal]
         tickets.append(model)
 
@@ -300,6 +314,7 @@ def list_tickets_for_user(
         key=lambda t: (
             0 if t.status.value in ACTIVE_TICKET_STATUSES else 1,
             PRIORITY_ORDER.get(t.priority, 99),
+            t.created_at,
         )
     )
     return tickets
@@ -310,11 +325,12 @@ def get_ticket_by_id(
     current_user: UserPublic,
     db: Optional[Database] = None,
 ) -> TicketModel:
-    """Retrieve a single ticket enforcing ownership for employees."""
+    """Retrieve a single ticket enforcing ownership for employees and queue scope for engineers."""
     target_db = db if db is not None else get_db()
     doc = target_db.tickets.find_one({"ticket_id": ticket_id})
     if not doc:
         raise AppError(404, "TICKET_NOT_FOUND", f"Ticket '{ticket_id}' not found.")
+
     if current_user.role == Role.EMPLOYEE and doc["requester_id"] != current_user.user_id:
         record_audit_event(
             "ticket.access_denied",
@@ -327,8 +343,24 @@ def get_ticket_by_id(
         )
         raise AppError(403, "FORBIDDEN", "You are not permitted to view another employee's ticket.")
 
+    if current_user.role == Role.SUPPORT_ENGINEER:
+        is_owner = doc["requester_id"] == current_user.user_id
+        if not is_owner and not _engineer_can_work_ticket(current_user, doc):
+            record_audit_event(
+                "ticket.access_denied",
+                actor_user_id=current_user.user_id,
+                actor_role=current_user.role.value,
+                resource_type="ticket",
+                resource_id=ticket_id,
+                outcome="denied",
+                db=target_db,
+            )
+            raise AppError(403, "FORBIDDEN", "You are not permitted to access tickets outside your assigned queues.")
+
     model = TicketModel(**{k: v for k, v in doc.items() if k != "_id"})
-    if current_user.role == Role.EMPLOYEE:
+    if current_user.role == Role.EMPLOYEE or (
+        current_user.role == Role.SUPPORT_ENGINEER and not _engineer_can_work_ticket(current_user, doc)
+    ):
         model.notes = [n for n in model.notes if not n.internal]
     return model
 
@@ -347,12 +379,27 @@ def update_ticket(
     history_entries: List[dict] = []
     notes_to_push: List[dict] = []
 
-    if current_user.role == Role.EMPLOYEE:
-        # Employees may only add a public comment or confirm closure from Resolved -> Closed
+    is_staff_on_ticket = current_user.role in {Role.ADMIN, Role.SUPER_ADMIN} or (
+        current_user.role == Role.SUPPORT_ENGINEER
+        and (
+            existing.assigned_to_id == current_user.user_id
+            or existing.assigned_queue in (current_user.assigned_queues or [])
+        )
+    )
+
+    if not is_staff_on_ticket:
+        # Requester-only permissions: add public comment, or Close / Reopen a Resolved ticket
         if payload.assigned_to_id or payload.assigned_queue or payload.priority or payload.internal_note:
-            raise AppError(403, "FORBIDDEN", "Employees cannot modify assignment, priority, or internal notes.")
-        if payload.status and payload.status != TicketStatus.CLOSED:
-            raise AppError(403, "FORBIDDEN", "Employees may only close a resolved ticket.")
+            raise AppError(403, "FORBIDDEN", "You cannot modify assignment, priority, or internal notes on this ticket.")
+        if payload.status:
+            if existing.status != TicketStatus.RESOLVED or payload.status not in {TicketStatus.CLOSED, TicketStatus.IN_PROGRESS}:
+                raise AppError(403, "FORBIDDEN", "You may only close or reopen a resolved ticket.")
+
+    if current_user.role == Role.SUPPORT_ENGINEER and is_staff_on_ticket:
+        if payload.assigned_to_id is not None and payload.assigned_to_id != current_user.user_id:
+            raise AppError(403, "FORBIDDEN", "Support engineers can only take tickets for themselves.")
+        if payload.assigned_queue is not None and payload.assigned_queue not in (current_user.assigned_queues or []):
+            raise AppError(403, "FORBIDDEN", "Support engineers cannot move tickets outside their assigned queues.")
 
     if payload.status and payload.status != existing.status:
         allowed = ALLOWED_STATUS_TRANSITIONS.get(existing.status, set())
@@ -362,6 +409,14 @@ def update_ticket(
                 "INVALID_STATUS_TRANSITION",
                 f"Cannot transition ticket from '{existing.status.value}' to '{payload.status.value}'.",
             )
+        if payload.status == TicketStatus.RESOLVED:
+            res_note = (payload.resolution_notes or "").strip()
+            if not res_note:
+                raise AppError(
+                    400,
+                    "RESOLUTION_NOTE_REQUIRED",
+                    "A resolution note is required when resolving a ticket.",
+                )
         set_fields["status"] = payload.status.value
         history_entries.append(
             TicketHistoryEntry(
@@ -371,13 +426,13 @@ def update_ticket(
                 action="status_changed",
                 from_status=existing.status,
                 to_status=payload.status,
-                note=payload.resolution_notes or payload.escalation_reason,
+                note=redact_text(payload.resolution_notes) if payload.resolution_notes else payload.escalation_reason,
             ).model_dump()
         )
 
     if payload.assigned_to_id is not None:
         assignee = target_db.users.find_one({"user_id": payload.assigned_to_id})
-        if not assignee or assignee.get("role") not in {Role.SUPPORT_ENGINEER.value, Role.ADMIN.value}:
+        if not assignee or assignee.get("role") not in {Role.SUPPORT_ENGINEER.value, Role.ADMIN.value, Role.SUPER_ADMIN.value}:
             raise AppError(400, "INVALID_ASSIGNEE", "Assignee must be an active support engineer or admin.")
         set_fields["assigned_to_id"] = assignee["user_id"]
         set_fields["assigned_to_name"] = assignee["full_name"]
@@ -396,9 +451,9 @@ def update_ticket(
     if payload.priority is not None:
         set_fields["priority"] = payload.priority.value
     if payload.resolution_notes is not None:
-        set_fields["resolution_notes"] = payload.resolution_notes
+        set_fields["resolution_notes"] = redact_text(payload.resolution_notes.strip())
     if payload.escalation_reason is not None:
-        set_fields["escalation_reason"] = payload.escalation_reason
+        set_fields["escalation_reason"] = redact_text(payload.escalation_reason.strip())
 
     if payload.note and payload.note.strip():
         clean_note = redact_text(payload.note.strip())
@@ -444,6 +499,6 @@ def update_ticket(
         db=target_db,
     )
     model = TicketModel(**{k: v for k, v in updated_doc.items() if k != "_id"})
-    if current_user.role == Role.EMPLOYEE:
+    if not is_staff_on_ticket:
         model.notes = [n for n in model.notes if not n.internal]
     return model

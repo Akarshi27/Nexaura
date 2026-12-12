@@ -323,7 +323,7 @@ def ingest_document(
         target_db.deleted_seed_documents.delete_one({"filename": safe_name})
 
     record_audit_event(
-        "rag.upload",
+        "rag.add_shared" if scope == DocumentScope.SHARED else "rag.upload",
         actor_user_id=owner_user_id,
         resource_type="document",
         resource_id=doc_id,
@@ -337,6 +337,134 @@ def ingest_document(
         db=target_db,
     )
     return record
+
+
+def get_shared_document_content(document_id: str, db: Optional[Database] = None) -> Dict[str, Any]:
+    """Read raw text content of a shared knowledge document for admin editing."""
+    target_db = db if db is not None else get_db()
+    doc = target_db.documents.find_one({"document_id": document_id, "scope": DocumentScope.SHARED.value})
+    if not doc:
+        raise AppError(404, "DOCUMENT_NOT_FOUND", "Shared knowledge document not found.")
+
+    raw_bytes: Optional[bytes] = None
+    storage_path = doc.get("storage_path")
+    if storage_path and Path(storage_path).exists():
+        raw_bytes = Path(storage_path).read_bytes()
+    if raw_bytes is None:
+        raw_bytes = read_document_bytes_from_gridfs(target_db, doc.get("gridfs_file_id"))
+    if raw_bytes is None:
+        raise AppError(404, "FILE_MISSING", "Stored document file is unavailable.")
+
+    try:
+        text_content = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        text_content = ""
+
+    return {
+        "document_id": doc["document_id"],
+        "title": doc.get("title") or extract_document_title(doc["filename"], raw_bytes),
+        "filename": doc["filename"],
+        "category": doc.get("category", "knowledge_general"),
+        "content_type": doc.get("content_type", "text/markdown"),
+        "content": text_content,
+    }
+
+
+def update_shared_document(
+    document_id: str,
+    *,
+    actor_user_id: str,
+    new_bytes: Optional[bytes] = None,
+    new_filename: Optional[str] = None,
+    new_content_type: Optional[str] = None,
+    category: Optional[str] = None,
+    title: Optional[str] = None,
+    db: Optional[Database] = None,
+) -> DocumentRecord:
+    """Update a shared knowledge document's content/file/metadata, re-index ChromaDB, and audit."""
+    target_db = db if db is not None else get_db()
+    doc = target_db.documents.find_one({"document_id": document_id, "scope": DocumentScope.SHARED.value})
+    if not doc:
+        raise AppError(404, "DOCUMENT_NOT_FOUND", "Shared knowledge document not found.")
+
+    settings = get_settings()
+    safe_name = sanitize_filename(new_filename) if new_filename else doc["filename"]
+    content_type = new_content_type or doc.get("content_type", "text/markdown")
+
+    raw_bytes = new_bytes
+    if raw_bytes is None:
+        old_path = doc.get("storage_path")
+        if old_path and Path(old_path).exists():
+            raw_bytes = Path(old_path).read_bytes()
+        else:
+            raw_bytes = read_document_bytes_from_gridfs(target_db, doc.get("gridfs_file_id"))
+    if raw_bytes is None:
+        raise AppError(404, "FILE_MISSING", "Original document content unavailable to update.")
+
+    chunks = extract_and_chunk(safe_name, raw_bytes)
+    for ch in chunks:
+        ch.text = sanitize_untrusted_excerpt(ch.text)
+
+    doc_title = (title or "").strip() or extract_document_title(safe_name, raw_bytes)
+    doc_category = (category or "").strip() or doc.get("category", "knowledge_general")
+    content_hash = compute_content_hash(raw_bytes)
+
+    storage_dir = settings.resolved_upload_path / DocumentScope.SHARED.value
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    stored_path = storage_dir / f"{document_id}_{safe_name}"
+    stored_path.write_bytes(raw_bytes)
+    old_storage = doc.get("storage_path")
+    if old_storage and str(stored_path) != old_storage and Path(old_storage).exists():
+        Path(old_storage).unlink()
+
+    collection = get_chroma_collection()
+    try:
+        collection.delete(where={"document_id": document_id})
+    except Exception:
+        pass
+    _index_chunks_to_chroma(
+        collection=collection,
+        doc_id=document_id,
+        title=doc_title,
+        filename=safe_name,
+        scope=DocumentScope.SHARED,
+        owner_user_id=doc.get("owner_user_id", actor_user_id),
+        conversation_id=None,
+        category=doc_category,
+        chunks=chunks,
+    )
+
+    new_gridfs_id = doc.get("gridfs_file_id")
+    if settings.enable_gridfs_backup:
+        new_gridfs_id = _save_to_gridfs(target_db, document_id, safe_name, raw_bytes, content_type)
+        if doc.get("gridfs_file_id") and new_gridfs_id != doc.get("gridfs_file_id"):
+            delete_document_from_gridfs(target_db, doc.get("gridfs_file_id"))
+
+    update_fields: Dict[str, Any] = {
+        "title": doc_title,
+        "filename": safe_name,
+        "content_type": content_type,
+        "size_bytes": len(raw_bytes),
+        "category": doc_category,
+        "chunk_count": len(chunks),
+        "content_hash": content_hash,
+        "storage_path": str(stored_path),
+    }
+    if new_gridfs_id:
+        update_fields["gridfs_file_id"] = new_gridfs_id
+
+    target_db.documents.update_one({"document_id": document_id}, {"$set": update_fields})
+    updated = target_db.documents.find_one({"document_id": document_id})
+
+    record_audit_event(
+        "rag.update_shared",
+        actor_user_id=actor_user_id,
+        resource_type="document",
+        resource_id=document_id,
+        details={"filename": safe_name, "title": doc_title, "category": doc_category, "chunk_count": len(chunks)},
+        db=target_db,
+    )
+    return DocumentRecord(**{k: v for k, v in updated.items() if k not in {"_id", "storage_path", "content_hash", "gridfs_file_id"}})
 
 
 def delete_shared_document(document_id: str, actor_user_id: str, db: Optional[Database] = None) -> None:

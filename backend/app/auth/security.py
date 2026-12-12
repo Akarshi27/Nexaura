@@ -81,6 +81,8 @@ def get_current_user(token: str = Depends(extract_bearer_token)) -> UserPublic:
         full_name=user_doc["full_name"],
         department=user_doc["department"],
         role=Role(user_doc["role"]),
+        assigned_queues=user_doc.get("assigned_queues", []),
+        access_code_hint=user_doc.get("access_code_hint"),
         is_active=user_doc.get("is_active", True),
         created_at=user_doc["created_at"],
     )

@@ -49,7 +49,10 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
   const [nextAssignee, setNextAssignee] = useState<string>('');
   const [resolutionNotes, setResolutionNotes] = useState('');
 
-  const isStaff = user.role === 'support_engineer' || user.role === 'admin';
+  const isAdmin = user.role === 'admin' || user.role === 'super_admin';
+  const isEngineer = user.role === 'support_engineer';
+  const isStaff = isEngineer || isAdmin;
+  const [engineerQueueOnly, setEngineerQueueOnly] = useState(isEngineer);
 
   async function loadTickets() {
     setLoading(true);
@@ -60,7 +63,12 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
         category: categoryFilter || undefined,
         priority: priorityFilter || undefined,
       });
-      const filtered = mode === 'my' ? list.filter((t) => t.requester_id === user.user_id) : list;
+      let filtered = mode === 'my' ? list.filter((t) => t.requester_id === user.user_id) : list;
+      if (mode === 'queue' && isEngineer && engineerQueueOnly) {
+        filtered = filtered.filter(
+          (t) => t.status === 'Escalated' || t.assigned_to_id === user.user_id,
+        );
+      }
       setTickets(filtered);
 
       if (initialTicketId) {
@@ -87,7 +95,7 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
     if (isStaff) {
       api.listAssignees().then(setAssignees).catch(() => setAssignees([]));
     }
-  }, [mode, statusFilter, categoryFilter, priorityFilter, initialTicketId]);
+  }, [mode, statusFilter, categoryFilter, priorityFilter, initialTicketId, engineerQueueOnly]);
 
   async function handleCreateTicket(e: FormEvent) {
     e.preventDefault();
@@ -139,6 +147,44 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
     }
   }
 
+  async function handleQuickTicketStatus(next: TicketStatus) {
+    if (!selected) return;
+    setError(null);
+    setFeedback(null);
+    try {
+      const updated = await api.updateTicket(selected.ticket_id, { status: next });
+      setSelected(updated);
+      setFeedback(next === 'Closed' ? `Closed ticket ${updated.ticket_id}.` : `Reopened ticket ${updated.ticket_id}.`);
+      await loadTickets();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to update ticket status.');
+    }
+  }
+
+  async function handleTakeForSelf() {
+    if (!selected) return;
+    setError(null);
+    setFeedback(null);
+    try {
+      const updated = await api.updateTicket(selected.ticket_id, { assigned_to_id: user.user_id });
+      setSelected(updated);
+      setFeedback(`Assigned ticket ${updated.ticket_id} to you.`);
+      await loadTickets();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to take ticket.');
+    }
+  }
+
+  const openCount = tickets.filter((t) => t.status === 'Open').length;
+  const escalatedCount = tickets.filter((t) => t.status === 'Escalated').length;
+  const p1Count = tickets.filter((t) => t.priority === 'P1').length;
+  const canWorkSelected =
+    isAdmin ||
+    (isEngineer &&
+      !!selected &&
+      (selected.assigned_to_id === user.user_id ||
+        (user.assigned_queues || []).includes(selected.assigned_queue)));
+
   const allowedTransitions = selected ? VALID_NEXT_STATUSES[selected.status] : [];
 
   return (
@@ -159,6 +205,32 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
         <div className="page-inner">
           {error && <div className="alert alert-danger">{error}</div>}
           {feedback && <div className="alert alert-success">{feedback}</div>}
+
+          {mode === 'queue' && isAdmin && (
+            <div className="panel-box" style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span className="section-subhead" style={{ marginBottom: 0 }}>Queue Overview:</span>
+              <span className="badge badge-blue tabular">Open: {openCount}</span>
+              <span className="badge badge-danger tabular">Escalated: {escalatedCount}</span>
+              <span className="badge badge-warning tabular">P1 Critical: {p1Count}</span>
+              <span className="composer-hint">Sorted by priority (P1-P4) then age</span>
+            </div>
+          )}
+
+          {mode === 'queue' && isEngineer && (
+            <div className="panel-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div className="composer-hint">
+                Assigned queues: {(user.assigned_queues || []).join(', ') || 'None'}
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={engineerQueueOnly}
+                  onChange={(e) => setEngineerQueueOnly(e.target.checked)}
+                />
+                Escalated &amp; assigned to me only
+              </label>
+            </div>
+          )}
 
           {showCreate && (
             <form className="panel-box" onSubmit={handleCreateTicket}>
@@ -328,6 +400,12 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
                     <div>{selected.description}</div>
                   </div>
 
+                  {selected.resolution_notes && (
+                    <div className="alert alert-success" style={{ marginBottom: 0 }}>
+                      <strong>Resolution note:</strong> {selected.resolution_notes}
+                    </div>
+                  )}
+
                   {selected.escalation_reason && (
                     <div className="alert alert-warning" style={{ marginBottom: 0 }}>
                       <strong>Escalation reason:</strong> {selected.escalation_reason}
@@ -386,7 +464,7 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
 
                   <form onSubmit={handleUpdateSelected} style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
                     <div className="section-subhead">Update Ticket</div>
-                    {isStaff && (
+                    {canWorkSelected && (
                       <div className="filters-row" style={{ marginBottom: 8 }}>
                         <select
                           className="select-input"
@@ -399,27 +477,62 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
                             <option key={st} value={st}>{st}</option>
                           ))}
                         </select>
-                        <select
-                          className="select-input"
-                          value={nextAssignee}
-                          onChange={(e) => setNextAssignee(e.target.value)}
-                          aria-label="Assign engineer"
-                        >
-                          <option value="">Assign engineer...</option>
-                          {assignees.map((a) => (
-                            <option key={a.user_id} value={a.user_id}>{a.full_name}</option>
-                          ))}
-                        </select>
+                        {isAdmin ? (
+                          <select
+                            className="select-input"
+                            value={nextAssignee}
+                            onChange={(e) => setNextAssignee(e.target.value)}
+                            aria-label="Assign engineer"
+                          >
+                            <option value="">Assign engineer...</option>
+                            {assignees.map((a) => (
+                              <option key={a.user_id} value={a.user_id}>{a.full_name}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          selected.assigned_to_id !== user.user_id && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => void handleTakeForSelf()}
+                            >
+                              Take for self
+                            </button>
+                          )
+                        )}
                       </div>
                     )}
-                    {!isStaff && selected.status === 'Resolved' && (
-                      <div style={{ marginBottom: 8 }}>
+                    {canWorkSelected && nextStatus === 'Resolved' && (
+                      <div className="field-group" style={{ marginBottom: 8 }}>
+                        <label className="field-label" htmlFor="resolution-notes-input">
+                          Resolution note (required)
+                        </label>
+                        <textarea
+                          id="resolution-notes-input"
+                          className="textarea-input"
+                          rows={2}
+                          required
+                          placeholder="Explain how the issue was resolved for the employee..."
+                          value={resolutionNotes}
+                          onChange={(e) => setResolutionNotes(e.target.value)}
+                        />
+                      </div>
+                    )}
+                    {selected.requester_id === user.user_id && selected.status === 'Resolved' && (
+                      <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                         <button
                           type="button"
                           className="btn btn-success btn-sm"
-                          onClick={() => setNextStatus('Closed')}
+                          onClick={() => void handleQuickTicketStatus('Closed')}
                         >
-                          Mark Closed (confirm resolution)
+                          Close ticket
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void handleQuickTicketStatus('In Progress')}
+                        >
+                          Reopen ticket
                         </button>
                       </div>
                     )}
@@ -430,7 +543,7 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
                       value={noteText}
                       onChange={(e) => setNoteText(e.target.value)}
                     />
-                    {isStaff && (
+                    {canWorkSelected && (
                       <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12 }}>
                         <input
                           type="checkbox"

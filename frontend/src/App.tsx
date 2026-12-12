@@ -70,6 +70,7 @@ export function App() {
       .getMe()
       .then((me) => {
         setUser(me);
+        setActiveTab(me.role === 'employee' ? 'chat' : 'ticket_queue');
       })
       .catch(() => {
         setStoredToken(null);
@@ -90,7 +91,7 @@ export function App() {
   function handleLoginSuccess(res: TokenResponse) {
     setStoredToken(res.access_token);
     setUser(res.user);
-    setActiveTab('chat');
+    setActiveTab(res.user.role === 'employee' ? 'chat' : 'ticket_queue');
     setActiveConversation(null);
   }
 
@@ -151,8 +152,8 @@ export function App() {
     return <LoginView onLoginSuccess={handleLoginSuccess} />;
   }
 
-  const isStaff = user.role === 'support_engineer' || user.role === 'admin';
-  const isAdmin = user.role === 'admin';
+  const isStaff = user.role === 'support_engineer' || user.role === 'admin' || user.role === 'super_admin';
+  const isAdmin = user.role === 'admin' || user.role === 'super_admin';
 
   function handleShellMouseMove(e: MouseEvent<HTMLDivElement>) {
     const el = shellRef.current;
@@ -336,8 +337,8 @@ export function App() {
       {activeTab === 'ticket_queue' && isStaff && (
         <TicketsView user={user} mode="queue" initialTicketId={focusedTicketId} />
       )}
-      {activeTab === 'knowledge' && isAdmin && <AdminView section="knowledge" />}
-      {activeTab === 'governance' && isAdmin && <AdminView section="governance" />}
+      {activeTab === 'knowledge' && isAdmin && <AdminView section="knowledge" currentUser={user} />}
+      {activeTab === 'governance' && isAdmin && <AdminView section="governance" currentUser={user} />}
     </div>
   );
 }

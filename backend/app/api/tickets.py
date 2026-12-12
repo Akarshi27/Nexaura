@@ -70,11 +70,13 @@ async def create_ticket(
 
 @router.get("/assignees/list", response_model=List[AssigneeOption])
 async def list_ticket_assignees(
-    _: UserPublic = Depends(require_roles(Role.SUPPORT_ENGINEER, Role.ADMIN)),
+    _: UserPublic = Depends(require_roles(Role.SUPPORT_ENGINEER, Role.ADMIN, Role.SUPER_ADMIN)),
 ) -> List[AssigneeOption]:
     """List support engineers and admins eligible for ticket assignment."""
     db = get_db()
-    docs = db.users.find({"role": {"$in": [Role.SUPPORT_ENGINEER.value, Role.ADMIN.value]}, "is_active": True})
+    docs = db.users.find(
+        {"role": {"$in": [Role.SUPPORT_ENGINEER.value, Role.ADMIN.value, Role.SUPER_ADMIN.value]}, "is_active": True}
+    )
     return [
         AssigneeOption(
             user_id=d["user_id"],

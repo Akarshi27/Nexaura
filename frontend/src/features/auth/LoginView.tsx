@@ -15,6 +15,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [accessCode, setAccessCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -24,7 +25,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
   const [activePinEmail, setActivePinEmail] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
-  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, string>>({});
+  const [revealedCreds, setRevealedCreds] = useState<Record<string, { password: string; access_code: string }>>({});
   const [visibleDemoEmails, setVisibleDemoEmails] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -67,9 +68,13 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
         setError('Password does not meet all security constraints below.');
         return;
       }
+      if (!accessCode.trim()) {
+        setError('Enter an unused admin-issued access code (e.g. EMP-XXXXXX).');
+        return;
+      }
       setLoading(true);
       try {
-        const res = await api.signup(fullName.trim(), email.trim(), password);
+        const res = await api.signup(fullName.trim(), email.trim(), password, accessCode.trim());
         onLoginSuccess(res);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Unable to create account.');
@@ -79,13 +84,13 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
       return;
     }
 
-    if (!emailValid || !password) {
-      setError('Enter a valid email address and password.');
+    if (!emailValid || !password || !accessCode.trim()) {
+      setError('Enter a valid email address, password, and access code.');
       return;
     }
     setLoading(true);
     try {
-      const res = await api.login(email.trim(), password);
+      const res = await api.login(email.trim(), password, accessCode.trim());
       onLoginSuccess(res);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to reach the authentication service.');
@@ -96,7 +101,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
 
   function handleDemoEyeClick(accEmail: string) {
     setPinError(null);
-    if (revealedPasswords[accEmail]) {
+    if (revealedCreds[accEmail]) {
       setVisibleDemoEmails((prev) => ({ ...prev, [accEmail]: !prev[accEmail] }));
       return;
     }
@@ -107,12 +112,12 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
   async function handlePinVerify(accEmail: string) {
     setPinError(null);
     if (!pinInput.trim()) {
-      setPinError('Enter PIN to reveal password.');
+      setPinError('Enter PIN to reveal credentials.');
       return;
     }
     try {
       const res = await api.revealDemoPassword(accEmail, pinInput.trim());
-      setRevealedPasswords((prev) => ({ ...prev, [accEmail]: res.password }));
+      setRevealedCreds((prev) => ({ ...prev, [accEmail]: { password: res.password, access_code: res.access_code } }));
       setVisibleDemoEmails((prev) => ({ ...prev, [accEmail]: true }));
       setActivePinEmail(null);
       setPinInput('');
@@ -216,6 +221,22 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
             </div>
           )}
 
+          <div className="field-group">
+            <label className="field-label" htmlFor="login-access-code">
+              Access code
+            </label>
+            <input
+              id="login-access-code"
+              type="text"
+              className="text-input auth-glass-input tabular"
+              placeholder={mode === 'signup' ? 'Admin-issued code (e.g. EMP-XXXXXX)' : 'Your personal access code'}
+              value={accessCode}
+              onChange={(e) => setAccessCode(e.target.value.toUpperCase())}
+              autoComplete="off"
+              required
+            />
+          </div>
+
           <button type="submit" className="btn btn-navy auth-submit-btn" disabled={loading}>
             {loading
               ? mode === 'signup'
@@ -251,7 +272,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
             {pinError && <div className="alert alert-danger" style={{ padding: '6px 9px', fontSize: 12 }}>{pinError}</div>}
             <div className="demo-chip-list">
               {demoAccounts.map((acc) => {
-                const revealed = revealedPasswords[acc.email];
+                const revealed = revealedCreds[acc.email];
                 const isVisible = !!visibleDemoEmails[acc.email];
                 const pinOpen = activePinEmail === acc.email;
                 return (
@@ -263,14 +284,15 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
                         onClick={() => {
                           setEmail(acc.email);
                           if (revealed) {
-                            setPassword(revealed);
+                            setPassword(revealed.password);
+                            setAccessCode(revealed.access_code);
                           }
                           setError(null);
                         }}
                       >
                         <div className="demo-account-name">
                           <strong>{acc.full_name}</strong>
-                          <span className="badge">{acc.role.replace('_', ' ')}</span>
+                          <span className="badge">{acc.role.replace(/_/g, ' ')}</span>
                         </div>
                         <div className="demo-account-email">{acc.email}</div>
                       </button>
@@ -279,7 +301,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
                         className="eye-toggle-btn demo-eye-btn"
                         onClick={() => handleDemoEyeClick(acc.email)}
                         aria-label={`Reveal password for ${acc.email}`}
-                        title={revealed ? (isVisible ? 'Hide password' : 'Show password') : 'Unlock demo password with PIN'}
+                        title={revealed ? (isVisible ? 'Hide credentials' : 'Show credentials') : 'Unlock demo credentials with PIN'}
                       >
                         {revealed && isVisible ? <IconEyeOff size={15} /> : <IconEye size={15} />}
                       </button>
@@ -288,7 +310,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
                     {revealed && (
                       <div className="demo-pass-row">
                         <span className="tabular demo-pass-value">
-                          {isVisible ? revealed : '••••••••••••••'}
+                          {isVisible ? `${revealed.password} | ${revealed.access_code}` : '•••••••••••••• | ••••••••'}
                         </span>
                         <button
                           type="button"
@@ -296,7 +318,8 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
                           style={{ fontSize: 11.5 }}
                           onClick={() => {
                             setEmail(acc.email);
-                            setPassword(revealed);
+                            setPassword(revealed.password);
+                            setAccessCode(revealed.access_code);
                           }}
                         >
                           Use credentials

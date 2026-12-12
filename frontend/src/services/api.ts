@@ -1,4 +1,6 @@
 import type {
+  AccessCodeIssuedResponse,
+  AccessCodeSummary,
   ApprovalRequestModel,
   AssigneeOption,
   AuditEvent,
@@ -81,17 +83,17 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  login(email: string, password: string): Promise<TokenResponse> {
+  login(email: string, password: string, accessCode: string): Promise<TokenResponse> {
     return request<TokenResponse>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, access_code: accessCode }),
     });
   },
 
-  signup(fullName: string, email: string, password: string): Promise<TokenResponse> {
+  signup(fullName: string, email: string, password: string, accessCode: string): Promise<TokenResponse> {
     return request<TokenResponse>('/api/auth/signup', {
       method: 'POST',
-      body: JSON.stringify({ full_name: fullName, email, password }),
+      body: JSON.stringify({ full_name: fullName, email, password, access_code: accessCode }),
     });
   },
 
@@ -103,8 +105,8 @@ export const api = {
     return request<DemoAccountHint[]>('/api/auth/demo-accounts');
   },
 
-  revealDemoPassword(email: string, pin: string): Promise<{ email: string; password: string }> {
-    return request<{ email: string; password: string }>('/api/auth/demo-accounts/reveal', {
+  revealDemoPassword(email: string, pin: string): Promise<{ email: string; password: string; access_code: string }> {
+    return request<{ email: string; password: string; access_code: string }>('/api/auth/demo-accounts/reveal', {
       method: 'POST',
       body: JSON.stringify({ email, pin }),
     });
@@ -253,6 +255,31 @@ export const api = {
     });
   },
 
+  getSharedKnowledgeContent(documentId: string): Promise<{
+    document_id: string;
+    title: string;
+    filename: string;
+    category: string;
+    content: string;
+  }> {
+    return request(`/api/knowledge/shared/${documentId}/content`);
+  },
+
+  updateSharedKnowledge(
+    documentId: string,
+    payload: { file?: File; content?: string; category?: string; title?: string },
+  ): Promise<DocumentRecord> {
+    const form = new FormData();
+    if (payload.file) form.append('file', payload.file);
+    if (payload.content !== undefined) form.append('content', payload.content);
+    if (payload.category) form.append('category', payload.category);
+    if (payload.title) form.append('title', payload.title);
+    return request<DocumentRecord>(`/api/knowledge/shared/${documentId}`, {
+      method: 'PUT',
+      body: form,
+    });
+  },
+
   deleteSharedKnowledge(documentId: string): Promise<{ deleted: boolean }> {
     return request<{ deleted: boolean }>(`/api/knowledge/shared/${documentId}`, {
       method: 'DELETE',
@@ -263,10 +290,37 @@ export const api = {
     return request<UserPublic[]>('/api/admin/users');
   },
 
-  updateUserRole(userId: string, role: Role): Promise<UserPublic> {
+  updateUserRole(userId: string, role: Role, assignedQueues?: string[]): Promise<UserPublic> {
     return request<UserPublic>(`/api/admin/users/${userId}/role`, {
       method: 'PATCH',
-      body: JSON.stringify({ role }),
+      body: JSON.stringify({ role, assigned_queues: assignedQueues }),
+    });
+  },
+
+  listAccessCodes(): Promise<AccessCodeSummary[]> {
+    return request<AccessCodeSummary[]>('/api/admin/access-codes');
+  },
+
+  issueAccessCode(payload: {
+    role: Role;
+    assigned_email?: string;
+    assigned_queues?: string[];
+  }): Promise<AccessCodeIssuedResponse> {
+    return request<AccessCodeIssuedResponse>('/api/admin/access-codes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  reissueUserAccessCode(userId: string): Promise<AccessCodeIssuedResponse> {
+    return request<AccessCodeIssuedResponse>(`/api/admin/users/${userId}/reissue-code`, {
+      method: 'POST',
+    });
+  },
+
+  backfillAccessCodes(): Promise<AccessCodeIssuedResponse[]> {
+    return request<AccessCodeIssuedResponse[]>('/api/admin/access-codes/backfill', {
+      method: 'POST',
     });
   },
 

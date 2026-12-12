@@ -797,6 +797,7 @@ def _escalate_node(state: CopilotState) -> CopilotState:
         full_name=state["user_name"],
         department=user_doc.get("department", "Employee") if user_doc else "Employee",
         role=state["user_role"],
+        assigned_queues=user_doc.get("assigned_queues", []) if user_doc else [],
         created_at=user_doc.get("created_at", "") if user_doc else "",
     )
 

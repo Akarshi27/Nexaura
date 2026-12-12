@@ -80,6 +80,18 @@ class Settings(BaseSettings):
     chat_rate_limit_per_minute: int = Field(default=30, ge=1, le=1000)
     login_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
 
+    # Demo credentials & personal access codes (overridden by env vars in production/dev)
+    demo_emp_alex_password: str = "DemoEmployee!2026"
+    demo_emp_maya_password: str = "DemoEmployee!2026"
+    demo_eng_jordan_password: str = "DemoEngineer!2026"
+    demo_adm_sam_password: str = "DemoAdmin!2026"
+    demo_sa_password: str = "DemoSuperAdmin!2026"
+    demo_emp_alex_code: str = "EMP-ALEX26"
+    demo_emp_maya_code: str = "EMP-MAYA26"
+    demo_eng_jordan_code: str = "SUP-JORD26"
+    demo_adm_sam_code: str = "ADM-SAMR26"
+    demo_sa_code: str = "SA-ROOT26"
+
     @property
     def is_production(self) -> bool:
         return self.app_env.lower().strip() == "production"

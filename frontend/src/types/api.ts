@@ -1,4 +1,4 @@
-export type Role = 'employee' | 'support_engineer' | 'admin';
+export type Role = 'employee' | 'support_engineer' | 'admin' | 'super_admin';
 
 export type IssueCategory =
   | 'network'
@@ -27,8 +27,26 @@ export interface UserPublic {
   full_name: string;
   department: string;
   role: Role;
+  assigned_queues?: string[];
+  access_code_hint?: string | null;
   is_active: boolean;
   created_at: string;
+}
+
+export interface AccessCodeSummary {
+  code_id: string;
+  role: Role;
+  code_hint: string;
+  status: string;
+  assigned_user_id?: string | null;
+  assigned_email?: string | null;
+  assigned_queues: string[];
+  created_at: string;
+  used_at?: string | null;
+}
+
+export interface AccessCodeIssuedResponse extends AccessCodeSummary {
+  plaintext_code: string;
 }
 
 export interface TokenResponse {

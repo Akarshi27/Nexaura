@@ -91,7 +91,7 @@ def test_production_disables_demo_hints_and_allows_exact_cors_origin(
         get_settings.cache_clear()
         demo_on = client.get("/api/auth/demo-accounts")
         assert demo_on.status_code == 200
-        assert len(demo_on.json()) == 4
+        assert len(demo_on.json()) == 5
 
         # CORS preflight should allow the configured Vercel origin (trailing slash stripped)
         preflight = client.options(
@@ -126,7 +126,11 @@ def test_database_unavailable_returns_degraded_health_and_503(monkeypatch: pytes
 
             login_resp = client.post(
                 "/api/auth/login",
-                json={"email": "alex.rivera@northstar.example", "password": "DemoEmployee!2026"},
+                json={
+                    "email": "alex.rivera@northstar.example",
+                    "password": "DemoEmployee!2026",
+                    "access_code": "EMP-ALEX26",
+                },
             )
             assert login_resp.status_code == 503
             assert login_resp.json()["code"] == "DATABASE_UNAVAILABLE"
