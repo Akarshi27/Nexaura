@@ -21,7 +21,8 @@ from app.core.logging import get_logger
 from app.models.schemas import DocumentRecord, DocumentScope, SourceReference, utc_now_iso
 from app.rag.bm25 import bm25_search, reciprocal_rank_fusion, tokenize_keywords
 from app.rag.embeddings import NexauraEmbeddingFunction, get_embedding_collection_name
-from app.rag.parser import extract_and_chunk, sanitize_filename
+from app.rag.parser import ExtractedChunk, extract_and_chunk, sanitize_filename, validate_upload
+from app.rag.vision import extract_error_text_from_screenshot
 from app.security.guardrails import detect_prompt_injection
 from app.services.audit import record_audit_event
 
@@ -337,6 +338,107 @@ def ingest_document(
         db=target_db,
     )
     return record
+
+
+def ingest_screenshot_document(
+    *,
+    filename: str,
+    content: bytes,
+    content_type: str,
+    owner_user_id: str,
+    conversation_id: str,
+    db: Optional[Database] = None,
+) -> tuple[DocumentRecord, str, bool]:
+    """
+    Validate, extract error text via Gemini vision, redact secrets, and index a private PNG/JPG screenshot.
+    Returns (DocumentRecord, safe_extracted_text, secrets_redacted).
+    """
+    settings = get_settings()
+    safe_name = sanitize_filename(filename)
+    ext = Path(safe_name).suffix.lower()
+    if ext not in {".png", ".jpg", ".jpeg"}:
+        validate_upload(safe_name, content)  # raises standard UNSUPPORTED_FILE_TYPE
+    if not content:
+        raise AppError(400, "EMPTY_FILE", "Uploaded screenshot is empty.")
+    if len(content) > settings.max_upload_bytes:
+        raise AppError(
+            400,
+            "FILE_TOO_LARGE",
+            f"Uploaded file exceeds maximum allowed size of {settings.max_upload_size_mb} MB.",
+        )
+
+    mime = "image/png" if ext == ".png" else "image/jpeg"
+    safe_text, secrets_redacted, injection_detected = extract_error_text_from_screenshot(
+        image_bytes=content,
+        mime_type=mime,
+        filename=safe_name,
+    )
+
+    doc_id = f"DOC-{uuid.uuid4().hex[:12].upper()}"
+    doc_title = f"Screenshot: {safe_name}"
+    storage_dir = settings.resolved_upload_path / DocumentScope.CONVERSATION.value
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    stored_path = storage_dir / f"{doc_id}_{safe_name}"
+    stored_path.write_bytes(content)
+
+    chunks = [ExtractedChunk(text=safe_text[:1500], section="Screenshot Error Text", page_number=1, chunk_index=0)]
+    collection = get_chroma_collection()
+    _index_chunks_to_chroma(
+        collection=collection,
+        doc_id=doc_id,
+        title=doc_title,
+        filename=safe_name,
+        scope=DocumentScope.CONVERSATION,
+        owner_user_id=owner_user_id,
+        conversation_id=conversation_id,
+        category="screenshot",
+        chunks=chunks,
+    )
+
+    target_db = db if db is not None else get_db()
+    record = DocumentRecord(
+        document_id=doc_id,
+        title=doc_title,
+        filename=safe_name,
+        content_type=content_type or mime,
+        size_bytes=len(content),
+        scope=DocumentScope.CONVERSATION,
+        owner_user_id=owner_user_id,
+        conversation_id=conversation_id,
+        category="screenshot",
+        chunk_count=len(chunks),
+        ingestion_status="indexed",
+        created_at=utc_now_iso(),
+    )
+    gridfs_file_id = (
+        _save_to_gridfs(target_db, doc_id, safe_name, content, record.content_type)
+        if settings.enable_gridfs_backup
+        else None
+    )
+    doc_payload = {
+        **record.model_dump(),
+        "storage_path": str(stored_path),
+        "content_hash": compute_content_hash(content),
+        "extracted_text": safe_text,
+    }
+    if gridfs_file_id:
+        doc_payload["gridfs_file_id"] = gridfs_file_id
+    target_db.documents.insert_one(doc_payload)
+
+    record_audit_event(
+        "rag.screenshot_upload",
+        actor_user_id=owner_user_id,
+        resource_type="document",
+        resource_id=doc_id,
+        details={
+            "filename": safe_name,
+            "conversation_id": conversation_id,
+            "secrets_redacted": secrets_redacted,
+            "injection_detected": injection_detected,
+        },
+        db=target_db,
+    )
+    return record, safe_text, secrets_redacted
 
 
 def get_shared_document_content(document_id: str, db: Optional[Database] = None) -> Dict[str, Any]:
@@ -822,7 +924,10 @@ def reconcile_chroma_from_storage(db: Optional[Database] = None) -> int:
             continue
 
         try:
-            chunks = extract_and_chunk(doc["filename"], raw_bytes)
+            if doc.get("category") == "screenshot" and doc.get("extracted_text"):
+                chunks = [ExtractedChunk(text=str(doc["extracted_text"])[:1500], section="Screenshot Error Text", page_number=1, chunk_index=0)]
+            else:
+                chunks = extract_and_chunk(doc["filename"], raw_bytes)
             doc_title = doc.get("title") or extract_document_title(doc["filename"], raw_bytes)
             _index_chunks_to_chroma(
                 collection=collection,

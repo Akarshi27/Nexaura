@@ -92,3 +92,6 @@ def ensure_indexes(db: Optional[Database] = None) -> None:
     target.deleted_seed_documents.create_index([("filename", ASCENDING)], unique=True)
     target.audit_events.create_index([("timestamp", DESCENDING)])
     target.audit_events.create_index([("actor_user_id", ASCENDING)])
+    target.notifications.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
+    target.answer_feedback.create_index([("created_at", DESCENDING)])
+    target.knowledge_gaps.create_index([("group_key", ASCENDING)])

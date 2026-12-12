@@ -80,17 +80,36 @@ class Settings(BaseSettings):
     chat_rate_limit_per_minute: int = Field(default=30, ge=1, le=1000)
     login_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
 
-    # Demo credentials & personal access codes (overridden by env vars in production/dev)
-    demo_emp_alex_password: str = "DemoEmployee!2026"
-    demo_emp_maya_password: str = "DemoEmployee!2026"
-    demo_eng_jordan_password: str = "DemoEngineer!2026"
-    demo_adm_sam_password: str = "DemoAdmin!2026"
-    demo_sa_password: str = "DemoSuperAdmin!2026"
-    demo_emp_alex_code: str = "EMP-ALEX26"
-    demo_emp_maya_code: str = "EMP-MAYA26"
-    demo_eng_jordan_code: str = "SUP-JORD26"
-    demo_adm_sam_code: str = "ADM-SAMR26"
-    demo_sa_code: str = "SA-ROOT26"
+    # SLA targets (minutes)
+    sla_p1_response_minutes: int = Field(default=15, ge=1)
+    sla_p1_resolution_minutes: int = Field(default=240, ge=5)
+    sla_p2_response_minutes: int = Field(default=60, ge=1)
+    sla_p2_resolution_minutes: int = Field(default=480, ge=5)
+    sla_p3_response_minutes: int = Field(default=240, ge=5)
+    sla_p3_resolution_minutes: int = Field(default=4320, ge=5)
+    sla_p4_response_minutes: int = Field(default=1440, ge=5)
+    sla_p4_resolution_minutes: int = Field(default=7200, ge=5)
+
+    # Optional SMTP email notifications
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+
+    # Demo credentials & personal access codes (must come from env vars; empty in source code)
+    dev_demo_reveal_pin: str = ""
+    demo_emp_alex_password: str = ""
+    demo_emp_maya_password: str = ""
+    demo_eng_jordan_password: str = ""
+    demo_adm_sam_password: str = ""
+    demo_sa_password: str = ""
+    demo_emp_alex_code: str = ""
+    demo_emp_maya_code: str = ""
+    demo_eng_jordan_code: str = ""
+    demo_adm_sam_code: str = ""
+    demo_sa_code: str = ""
 
     @property
     def is_production(self) -> bool:
@@ -104,7 +123,7 @@ class Settings(BaseSettings):
 
     @property
     def demo_hints_enabled(self) -> bool:
-        return self.allow_demo_login_hints
+        return (not self.is_production) and self.allow_demo_login_hints
 
     @property
     def cors_origin_list(self) -> List[str]:

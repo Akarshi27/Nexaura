@@ -25,6 +25,7 @@ from app.rag.store import deduplicate_sources, retrieve_relevant_passages
 from app.security.approvals import create_approval_request
 from app.security.guardrails import detect_prompt_injection, validate_and_sanitize_output
 from app.services.audit import record_audit_event
+from app.services.feedback_and_gaps import record_knowledge_gap
 from app.tickets.service import create_or_update_ticket_for_issue
 
 
@@ -89,6 +90,7 @@ class CopilotState(TypedDict, total=False):
     user_role: str
     user_message: str
     context_text: str
+    screenshot_context: str
     has_attachments: bool
     intent: str
     issue_category: str
@@ -116,6 +118,12 @@ class CopilotState(TypedDict, total=False):
     offline_mode: bool
     step_count: int
     max_steps: int
+
+
+def _has_term(lower: str, term: str) -> bool:
+    if len(term.strip()) <= 4 and " " not in term.strip():
+        return bool(re.search(rf"\b{re.escape(term.strip())}\b", lower))
+    return term in lower
 
 
 def _higher_priority(a: Priority, b: Priority) -> Priority:
@@ -230,13 +238,13 @@ def classify_issue_deterministic(message: str, has_attachments: bool = False) ->
     ) and not any(k in lower for k in ["camera", "webcam", "microphone", "mic ", "wifi", "wi-fi"]):
         return TriageDecision(intent=it_intent, category=IssueCategory.SOFTWARE, priority=urgency, priority_reason=pri_reason, confidence=0.88)
 
-    if any(k in lower for k in ["wifi", "wi-fi", "vpn", "dns", "gateway", "network", "internet", "connecting", "latency", "proxy", "firewall"]):
+    if any(_has_term(lower, k) for k in ["wifi", "wi-fi", "vpn", "dns", "gateway", "network", "internet", "connecting", "latency", "proxy", "firewall"]):
         return TriageDecision(intent=it_intent, category=IssueCategory.NETWORK, priority=urgency, priority_reason=pri_reason, confidence=0.90)
 
-    if any(k in lower for k in ["laptop", "battery", "charger", "power", "camera", "webcam", "microphone", "mic", "printer", "print", "spooler", "peripheral", "usb", "keyboard", "touchpad", "display", "dock", "overheating", "audio"]):
+    if any(_has_term(lower, k) for k in ["laptop", "battery", "charger", "power", "camera", "webcam", "microphone", "mic", "printer", "print", "spooler", "peripheral", "usb", "keyboard", "touchpad", "display", "dock", "overheating", "audio"]):
         return TriageDecision(intent=it_intent, category=IssueCategory.HARDWARE, priority=urgency, priority_reason=pri_reason, confidence=0.90)
 
-    if any(k in lower for k in ["access", "portal", "sign in", "login", "locked", "account", "entitlement", "permission", "mfa", "sso", "onboarding", "offboarding"]):
+    if any(_has_term(lower, k) for k in ["access", "portal", "sign in", "login", "locked", "account", "entitlement", "permission", "mfa", "sso", "onboarding", "offboarding"]):
         return TriageDecision(intent=it_intent, category=IssueCategory.IDENTITY_ACCESS, priority=urgency, priority_reason=pri_reason, confidence=0.88)
 
     if any(k in lower for k in ["how do i", "policy", "procedure", "guide", "document", "uploaded", "attached", "summarize", "what does"]):
@@ -304,6 +312,8 @@ def _synthesize_final_reply(
 def _triage_node(state: CopilotState) -> CopilotState:
     step = state.get("step_count", 0) + 1
     msg = state["user_message"].strip()
+    screenshot_ctx = (state.get("screenshot_context") or "").strip()
+    effective_msg = f"{msg}\n\n[Screenshot Error Text]: {screenshot_ctx}" if screenshot_ctx else msg
     trace = list(state.get("activity_trace", []))
 
     sensitive_warning = None
@@ -313,7 +323,7 @@ def _triage_node(state: CopilotState) -> CopilotState:
             "Sensitive values have been redacted and NEXAURA never needs credentials to troubleshoot."
         )
 
-    det = classify_issue_deterministic(msg, state.get("has_attachments", False))
+    det = classify_issue_deterministic(effective_msg, state.get("has_attachments", False))
     decision = det
     triage_used_fallback = True
 
@@ -339,7 +349,7 @@ def _triage_node(state: CopilotState) -> CopilotState:
             "- identity_access: password reset, locked account, MFA, SSO, portal access, onboarding/offboarding.\n"
             "- knowledge_general: IT policy, SLA, FAQ, uploaded document questions."
         ),
-        user_prompt=msg,
+        user_prompt=effective_msg,
         temperature=0.1,
         response_mime_type="application/json",
     )
@@ -509,8 +519,12 @@ def _non_issue_respond_node(state: CopilotState) -> CopilotState:
 def _retrieve_node(state: CopilotState) -> CopilotState:
     step = state.get("step_count", 0) + 1
     trace = list(state.get("activity_trace", []))
+    screenshot_ctx = (state.get("screenshot_context") or "").strip()
+    retrieval_query = (
+        f"{state['user_message']}\n{screenshot_ctx}" if screenshot_ctx else state["user_message"]
+    )
     passages = retrieve_relevant_passages(
-        query=state["user_message"],
+        query=retrieval_query,
         user_id=state["user_id"],
         conversation_id=state["conversation_id"],
     )
@@ -518,6 +532,10 @@ def _retrieve_node(state: CopilotState) -> CopilotState:
     evidence_warning = None
     if not sources:
         evidence_warning = "No approved guidance matched this request in the knowledge base or your conversation attachments."
+        record_knowledge_gap(
+            query_text=state["user_message"],
+            reason="no_approved_guidance",
+        )
 
     trace.append(
         ActivityStep(
@@ -587,7 +605,7 @@ def _make_specialist_node(domain: str):
             passages,
             user_email=state["user_email"],
             user_role=state["user_role"],
-            context_text=state.get("context_text", ""),
+            context_text=f"{state.get('context_text', '')}\n{state.get('screenshot_context', '')}".strip(),
         )
 
         trace.append(
@@ -1011,6 +1029,7 @@ def run_copilot_turn(
     message: str,
     has_attachments: bool = False,
     context_text: str = "",
+    screenshot_context: str = "",
     sensitive_detected: bool = False,
 ) -> CopilotState:
     """Invoke the compiled LangGraph orchestrator for a single user message."""
@@ -1023,6 +1042,7 @@ def run_copilot_turn(
         "user_role": user.role.value,
         "user_message": message,
         "context_text": context_text,
+        "screenshot_context": screenshot_context,
         "has_attachments": has_attachments,
         "sensitive_detected": sensitive_detected,
         "activity_trace": [],

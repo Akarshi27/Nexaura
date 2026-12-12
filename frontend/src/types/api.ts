@@ -137,6 +137,8 @@ export interface ConversationMessage {
   intent?: string | null;
   priority_reason?: string | null;
   offline_mode?: boolean;
+  feedback_rating?: 'up' | 'down' | null;
+  feedback_comment?: string | null;
 }
 
 export interface AttachedDocumentSummary {
@@ -229,8 +231,54 @@ export interface TicketModel {
   resolution_notes?: string | null;
   escalation_reason?: string | null;
   history: TicketHistoryEntry[];
+  first_response_due_at?: string | null;
+  resolution_due_at?: string | null;
+  first_responded_at?: string | null;
+  resolved_at?: string | null;
+  is_overdue?: boolean;
+  overdue_escalated?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface NotificationModel {
+  notification_id: string;
+  user_id: string;
+  title: string;
+  message: string;
+  ticket_id?: string | null;
+  category: string;
+  read: boolean;
+  created_at: string;
+}
+
+export interface KnowledgeGapEntry {
+  gap_id: string;
+  group_key: string;
+  topic: string;
+  reason: string;
+  count: number;
+  sample_queries: string[];
+  comments: string[];
+  latest_at: string;
+}
+
+export interface AdminAnalytics {
+  total_tickets: number;
+  volume_over_time: { date: string; count: number }[];
+  by_priority: Record<string, number>;
+  by_category: Record<string, number>;
+  by_status: Record<string, number>;
+  avg_resolution_hours: number | null;
+  sla_breaches: number;
+}
+
+export interface TicketAIAssistResponse {
+  ticket_id: string;
+  summary: string;
+  suggested_reply: string;
+  sources: SourceReference[];
+  offline_mode: boolean;
 }
 
 export interface AssigneeOption {

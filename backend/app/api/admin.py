@@ -19,11 +19,13 @@ from app.models.schemas import (
     AccessCodeIssuedResponse,
     AccessCodeSummary,
     AuditEvent,
+    KnowledgeGapEntry,
     Role,
     RoleUpdateRequest,
     UserPublic,
 )
 from app.services.audit import record_audit_event
+from app.services.feedback_and_gaps import compute_admin_analytics, list_grouped_knowledge_gaps
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -222,3 +224,21 @@ async def get_system_status(
             "audit_events": db.audit_events.count_documents({}),
         },
     }
+
+
+@router.get("/knowledge-gaps", response_model=List[KnowledgeGapEntry])
+async def get_knowledge_gaps(
+    _: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
+) -> List[KnowledgeGapEntry]:
+    """List grouped thumbs-down answers and unanswered IT topics (admin/super_admin only)."""
+    return list_grouped_knowledge_gaps()
+
+
+@router.get("/analytics", response_model=Dict[str, Any])
+async def get_admin_analytics(
+    start_date: str | None = Query(default=None),
+    end_date: str | None = Query(default=None),
+    _: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
+) -> Dict[str, Any]:
+    """Return real database ticket metrics and chart series (admin/super_admin only)."""
+    return compute_admin_analytics(start_date=start_date, end_date=end_date)

@@ -2,6 +2,8 @@
 
 from fastapi.testclient import TestClient
 
+from app.auth.seed import get_demo_seed_users
+from app.core.config import get_settings
 from app.core.database import get_db
 
 
@@ -13,6 +15,9 @@ def test_unauthenticated_requests_rejected(client: TestClient) -> None:
 
 
 def test_invalid_login_and_wrong_access_code_rejected(client: TestClient) -> None:
+    demo = {u["user_id"]: u for u in get_demo_seed_users()}
+    alex_pw = demo["usr-emp-alex"]["demo_password"]
+
     # Wrong password -> generic error
     resp = client.post(
         "/api/auth/login",
@@ -24,7 +29,11 @@ def test_invalid_login_and_wrong_access_code_rejected(client: TestClient) -> Non
     # Right password, someone else's access code -> specific error
     other_code = client.post(
         "/api/auth/login",
-        json={"email": "alex.rivera@northstar.example", "password": "DemoEmployee!2026", "access_code": "EMP-MAYA26"},
+        json={
+            "email": "alex.rivera@northstar.example",
+            "password": alex_pw,
+            "access_code": demo["usr-emp-maya"]["demo_access_code"],
+        },
     )
     assert other_code.status_code == 403
     assert other_code.json()["message"] == "This is not your access code."
@@ -32,7 +41,11 @@ def test_invalid_login_and_wrong_access_code_rejected(client: TestClient) -> Non
     # Right password, wrong role prefix code -> specific error
     role_mismatch = client.post(
         "/api/auth/login",
-        json={"email": "alex.rivera@northstar.example", "password": "DemoEmployee!2026", "access_code": "ADM-SAMR26"},
+        json={
+            "email": "alex.rivera@northstar.example",
+            "password": alex_pw,
+            "access_code": demo["usr-adm-sam"]["demo_access_code"],
+        },
     )
     assert role_mismatch.status_code == 403
     assert role_mismatch.json()["message"] == "This is not your access code."
@@ -244,7 +257,9 @@ def test_signup_requires_unused_code_reissue_and_demo_pin_reveal(
     )
     assert new_login.status_code == 200
 
-    # Demo reveal PIN check includes access_code in dev mode
+    # Demo reveal PIN check includes access_code in dev mode when configured
+    pin = get_settings().dev_demo_reveal_pin
+    assert pin
     bad_pin = client.post(
         "/api/auth/demo-accounts/reveal",
         json={"email": "alex.rivera@northstar.example", "pin": "0000"},
@@ -253,7 +268,7 @@ def test_signup_requires_unused_code_reissue_and_demo_pin_reveal(
 
     good_pin = client.post(
         "/api/auth/demo-accounts/reveal",
-        json={"email": "alex.rivera@northstar.example", "pin": "1554"},
+        json={"email": "alex.rivera@northstar.example", "pin": pin},
     )
     assert good_pin.status_code == 200
     assert good_pin.json()["email"] == "alex.rivera@northstar.example"

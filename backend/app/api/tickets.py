@@ -11,12 +11,14 @@ from app.models.schemas import (
     IssueCategory,
     Priority,
     Role,
+    TicketAIAssistResponse,
     TicketCreateRequest,
     TicketModel,
     TicketStatus,
     TicketUpdateRequest,
     UserPublic,
 )
+from app.tickets.ai_assist import generate_ticket_ai_assist
 from app.tickets.service import (
     create_or_update_ticket_for_issue,
     get_ticket_by_id,
@@ -105,3 +107,19 @@ async def patch_ticket(
 ) -> TicketModel:
     """Update ticket status, assignment, or notes with backend transition and RBAC checks."""
     return update_ticket(ticket_id, payload, current_user)
+
+
+@router.post("/{ticket_id}/ai-assist", response_model=TicketAIAssistResponse)
+async def ticket_ai_assist(
+    ticket_id: str,
+    current_user: UserPublic = Depends(require_roles(Role.SUPPORT_ENGINEER, Role.ADMIN, Role.SUPER_ADMIN)),
+) -> TicketAIAssistResponse:
+    """Generate a grounded AI summary and editable reply draft for staff (never auto-sent)."""
+    ticket = get_ticket_by_id(ticket_id, current_user)
+    if current_user.role == Role.SUPPORT_ENGINEER:
+        in_queue = ticket.assigned_to_id == current_user.user_id or ticket.assigned_queue in (current_user.assigned_queues or [])
+        if not in_queue:
+            from app.core.errors import AppError
+
+            raise AppError(403, "FORBIDDEN", "You can only request AI assist for tickets in your assigned queues.")
+    return generate_ticket_ai_assist(ticket=ticket, current_staff=current_user)

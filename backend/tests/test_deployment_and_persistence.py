@@ -52,7 +52,7 @@ def test_production_settings_validation_rejects_unsafe_defaults() -> None:
         seed_demo_users=True,
     )
     demo_enabled.validate_production_settings()
-    assert demo_enabled.demo_hints_enabled is True
+    assert demo_enabled.demo_hints_enabled is False
     assert demo_enabled.should_seed_demo_users is True
 
 
@@ -82,16 +82,20 @@ def test_production_disables_demo_hints_and_allows_exact_cors_origin(
 
         reveal_resp = client.post(
             "/api/auth/demo-accounts/reveal",
-            json={"email": "alex.rivera@northstar.example", "pin": "1554"},
+            json={"email": "alex.rivera@northstar.example", "pin": get_settings().dev_demo_reveal_pin or "9942"},
         )
         assert reveal_resp.status_code == 404
 
-        # Enabling ALLOW_DEMO_LOGIN_HINTS=true allows presentation demo accounts in production
+        # Even if ALLOW_DEMO_LOGIN_HINTS=true, production ALWAYS returns 404 for demo endpoints
         monkeypatch.setenv("ALLOW_DEMO_LOGIN_HINTS", "true")
         get_settings.cache_clear()
         demo_on = client.get("/api/auth/demo-accounts")
-        assert demo_on.status_code == 200
-        assert len(demo_on.json()) == 5
+        assert demo_on.status_code == 404
+        reveal_on = client.post(
+            "/api/auth/demo-accounts/reveal",
+            json={"email": "alex.rivera@northstar.example", "pin": get_settings().dev_demo_reveal_pin or "9942"},
+        )
+        assert reveal_on.status_code == 404
 
         # CORS preflight should allow the configured Vercel origin (trailing slash stripped)
         preflight = client.options(
@@ -128,7 +132,7 @@ def test_database_unavailable_returns_degraded_health_and_503(monkeypatch: pytes
                 "/api/auth/login",
                 json={
                     "email": "alex.rivera@northstar.example",
-                    "password": "DemoEmployee!2026",
+                    "password": get_settings().demo_emp_alex_password or "TestPassword!1",
                     "access_code": "EMP-ALEX26",
                 },
             )

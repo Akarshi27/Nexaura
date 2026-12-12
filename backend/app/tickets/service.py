@@ -25,6 +25,8 @@ from app.models.schemas import (
     utc_now_iso,
 )
 from app.services.audit import record_audit_event
+from app.services.notifications import notify_ticket_event
+from app.tickets.sla import check_and_escalate_overdue_tickets, compute_sla_deadlines
 
 ALLOWED_STATUS_TRANSITIONS: Dict[TicketStatus, Set[TicketStatus]] = {
     TicketStatus.OPEN: {
@@ -183,6 +185,10 @@ def create_or_update_ticket_for_issue(
                 "source_references": [s.model_dump() for s in merged_sources[-10:]],
                 "diagnostic_evidence": [d.model_dump() for d in merged_diags[-10:]],
             }
+            if final_priority != existing.priority:
+                resp_due, res_due = compute_sla_deadlines(final_priority, existing.created_at)
+                update_fields["first_response_due_at"] = resp_due
+                update_fields["resolution_due_at"] = res_due
             if final_priority != existing.priority and payload.priority_reason:
                 update_fields["priority_reason"] = redact_text(payload.priority_reason)
             elif payload.priority_reason and not existing.priority_reason:
@@ -212,9 +218,17 @@ def create_or_update_ticket_for_issue(
                 details={"reason": "duplicate_active_ticket_merged", "status": new_status.value},
                 db=target_db,
             )
-            return TicketModel(**{k: v for k, v in updated_doc.items() if k != "_id"}), False
+            merged_model = TicketModel(**{k: v for k, v in updated_doc.items() if k != "_id"})
+            notify_ticket_event(
+                ticket=merged_model,
+                event_kind="escalated" if escalated else "updated",
+                actor_user_id=requester.user_id,
+                db=target_db,
+            )
+            return merged_model, False
 
     now = utc_now_iso()
+    resp_due, res_due = compute_sla_deadlines(payload.priority, now)
     ticket_id = f"TKT-{now[:10].replace('-', '')}-{uuid.uuid4().hex[:4].upper()}"
     initial_status = TicketStatus.ESCALATED if escalated else TicketStatus.OPEN
     ticket = TicketModel(
@@ -234,6 +248,8 @@ def create_or_update_ticket_for_issue(
         source_references=sources or [],
         diagnostic_evidence=diagnostics or [],
         escalation_reason=safe_esc_reason,
+        first_response_due_at=resp_due,
+        resolution_due_at=res_due,
         history=[
             TicketHistoryEntry(
                 timestamp=now,
@@ -255,6 +271,12 @@ def create_or_update_ticket_for_issue(
         resource_type="ticket",
         resource_id=ticket.ticket_id,
         details={"category": ticket.category.value, "priority": ticket.priority.value, "status": ticket.status.value},
+        db=target_db,
+    )
+    notify_ticket_event(
+        ticket=ticket,
+        event_kind="escalated" if escalated else "created",
+        actor_user_id=requester.user_id,
         db=target_db,
     )
     return ticket, True
@@ -282,8 +304,9 @@ def list_tickets_for_user(
     priority: Optional[Priority] = None,
     db: Optional[Database] = None,
 ) -> List[TicketModel]:
-    """List tickets enforcing role/queue RBAC, sorted by active -> priority (P1->P4) -> age (oldest first)."""
+    """List tickets enforcing role/queue RBAC, checking overdue SLA tickets, and sorting by active -> priority -> age."""
     target_db = db if db is not None else get_db()
+    check_and_escalate_overdue_tickets(target_db)
     query: dict = {}
     if current_user.role == Role.EMPLOYEE:
         query["requester_id"] = current_user.user_id
@@ -417,6 +440,9 @@ def update_ticket(
                     "RESOLUTION_NOTE_REQUIRED",
                     "A resolution note is required when resolving a ticket.",
                 )
+            set_fields["resolved_at"] = now
+        if is_staff_on_ticket and not existing.first_responded_at:
+            set_fields["first_responded_at"] = now
         set_fields["status"] = payload.status.value
         history_entries.append(
             TicketHistoryEntry(
@@ -450,12 +476,18 @@ def update_ticket(
         set_fields["assigned_queue"] = payload.assigned_queue
     if payload.priority is not None:
         set_fields["priority"] = payload.priority.value
+        if payload.priority != existing.priority:
+            resp_due, res_due = compute_sla_deadlines(payload.priority, existing.created_at)
+            set_fields["first_response_due_at"] = resp_due
+            set_fields["resolution_due_at"] = res_due
     if payload.resolution_notes is not None:
         set_fields["resolution_notes"] = redact_text(payload.resolution_notes.strip())
     if payload.escalation_reason is not None:
         set_fields["escalation_reason"] = redact_text(payload.escalation_reason.strip())
 
     if payload.note and payload.note.strip():
+        if is_staff_on_ticket and not payload.internal_note and not existing.first_responded_at:
+            set_fields["first_responded_at"] = now
         clean_note = redact_text(payload.note.strip())
         note_obj = TicketNote(
             note_id=f"NOTE-{uuid.uuid4().hex[:8].upper()}",
@@ -499,6 +531,29 @@ def update_ticket(
         db=target_db,
     )
     model = TicketModel(**{k: v for k, v in updated_doc.items() if k != "_id"})
+    only_internal_note = (
+        bool(payload.note and payload.note.strip())
+        and bool(payload.internal_note)
+        and not payload.status
+        and not payload.assigned_to_id
+        and not payload.priority
+    )
+    event_kind = (
+        "resolved"
+        if payload.status == TicketStatus.RESOLVED
+        else "escalated"
+        if payload.status == TicketStatus.ESCALATED
+        else "assigned"
+        if payload.assigned_to_id
+        else "updated"
+    )
+    notify_ticket_event(
+        ticket=model,
+        event_kind=event_kind,
+        actor_user_id=current_user.user_id,
+        includes_only_internal_note=only_internal_note,
+        db=target_db,
+    )
     if not is_staff_on_ticket:
         model.notes = [n for n in model.notes if not n.internal]
     return model

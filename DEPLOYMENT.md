@@ -16,7 +16,7 @@ The repository is already configured for cloud deployment:
   - Log redaction (`backend/app/core/logging.py`) masks credentials inside `mongodb://` and `mongodb+srv://` URIs.
 - **Render backend support (`render.yaml`, `backend/app/core/config.py`, `backend/app/main.py`):**
   - Production startup command binds to `0.0.0.0` using Render's `$PORT`: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
-  - When `APP_ENV=production`, startup fails fast if `JWT_SECRET_KEY` or `MONGODB_URI` uses placeholder or localhost values. Demo accounts and PIN-gated hints are controlled explicitly via `ALLOW_DEMO_LOGIN_HINTS` and `SEED_DEMO_USERS` (enabled in `render.yaml` for presentation demos; set both to `false` to disable).
+  - When `APP_ENV=production`, startup fails fast if `JWT_SECRET_KEY` or `MONGODB_URI` uses placeholder or localhost values. Demo login hints (`/api/auth/demo-accounts`) and reveal endpoints are always disabled (`404`) in production, and any legacy unconfigured demo accounts are rotated so old demo credentials never work on the live site.
   - `CORS_ORIGINS` trims whitespace and trailing slashes to match exact browser origins.
 - **Vercel frontend support (`frontend/vercel.json`, `frontend/src/services/api.ts`, `frontend/.env.example`):**
   - All API requests and document downloads resolve against `VITE_API_BASE_URL` when set, while keeping `/api` proxy support for local development.
@@ -68,17 +68,20 @@ The repository is already configured for cloud deployment:
 
 | Variable | Value (Use Placeholders / Your Values) | Notes |
 |---|---|---|
-| `APP_ENV` | `production` | Enables production security checks & disables demo hints |
+| `APP_ENV` | `production` | Enables production security checks & forces demo hints/reveal to `404` |
 | `MONGODB_URI` | `your_mongodb_atlas_connection_string` | Secret — paste Atlas `mongodb+srv://...` URI |
 | `MONGODB_DB_NAME` | `nexaura_copilot` | Target MongoDB database |
 | `JWT_SECRET_KEY` | `<strong-random-32+-char-secret>` | Secret — generate via Render or `openssl rand -hex 32` |
 | `CORS_ORIGINS` | `https://<your-vercel-domain>.vercel.app` | Exact Vercel URL (update after Vercel deploy if needed) |
-| `ALLOW_DEMO_LOGIN_HINTS` | `true` (or `false` after demo) | Keeps demo accounts visible on Sign In for presentation |
-| `SEED_DEMO_USERS` | `true` (or `false` after demo) | Seeds the 4 demo role accounts on startup |
+| `ALLOW_DEMO_LOGIN_HINTS` | `false` | Always keep `false` in production |
+| `SEED_DEMO_USERS` | `false` | Always keep `false` in production (use issued access codes instead) |
 | `SEED_SAMPLE_KB` | `true` | Seeds sample IT runbooks into shared knowledge |
 | `ENABLE_GRIDFS_BACKUP` | `true` | Backs up uploaded documents in MongoDB GridFS |
-| `LLM_PROVIDER` | `auto` (or `groq`, `openai`, `gemini`, `grok`, `deterministic`) | Optional live LLM |
-| `GROQ_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` | `<optional-llm-api-key>` | Leave empty to use deterministic fallback |
+| `LLM_PROVIDER` | `gemini` | Primary LLM provider (`gemini-3.8-flash`) |
+| `EMBEDDING_PROVIDER` | `gemini` | Hybrid semantic + BM25 (`gemini-embedding-2`) |
+| `GEMINI_API_KEY` | `<your-gemini-api-key>` | Required for live Gemini chat, embeddings, rerank, and screenshot OCR |
+| `SLA_P1_RESPONSE_MINUTES` .. `SLA_P4_RESOLUTION_MINUTES` | `15`, `240`, `60`, `480`, `240`, `4320`, `1440`, `7200` | Configurable SLA response & resolution deadlines |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | `<optional>` | Optional non-blocking SMTP email notifications |
 
 4. Deploy and copy your live Render backend URL (e.g. `https://<your-service>.onrender.com`).
 

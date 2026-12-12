@@ -1,5 +1,6 @@
 """Repeatable FR-12 evaluation suite measuring routing, RAG citations, approvals, verification, and RBAC."""
 
+import os
 import shutil
 import tempfile
 import uuid
@@ -7,7 +8,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.auth.seed import DEMO_SEED_USERS, seed_demo_users
+from app.auth.seed import get_demo_seed_users, seed_demo_users
+from app.core.config import get_settings
 from app.core.database import ensure_indexes, get_db, get_mongo_client, set_database_override
 from app.main import create_app
 from app.rag.store import retrieve_relevant_chunks, seed_sample_knowledge_base, set_chroma_path_override
@@ -15,6 +17,12 @@ from app.tools.base import SIM_STATE
 
 
 def run_evaluation() -> dict:
+    os.environ.setdefault("DEMO_EMP_ALEX_PASSWORD", "EvalEmpAlex!2026")
+    os.environ.setdefault("DEMO_EMP_MAYA_PASSWORD", "EvalEmpMaya!2026")
+    os.environ.setdefault("DEMO_EMP_ALEX_CODE", "EMP-EVALA1")
+    os.environ.setdefault("DEMO_EMP_MAYA_CODE", "EMP-EVALM1")
+    get_settings.cache_clear()
+
     db_name = f"nexaura_eval_{uuid.uuid4().hex[:8]}"
     temp_dir = Path(tempfile.mkdtemp(prefix="nexaura_eval_"))
     set_database_override(db_name)
@@ -35,8 +43,9 @@ def run_evaluation() -> dict:
 
     try:
         with TestClient(create_app()) as client:
-            alex = DEMO_SEED_USERS[0]
-            maya = DEMO_SEED_USERS[1]
+            demo_users = get_demo_seed_users()
+            alex = demo_users[0]
+            maya = demo_users[1]
             alex_token = client.post(
                 "/api/auth/login",
                 json={"email": alex["email"], "password": alex["demo_password"], "access_code": alex["demo_access_code"]},

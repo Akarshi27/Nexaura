@@ -156,6 +156,16 @@ export function SupportChatView({
     }
   }
 
+  async function handleFeedback(messageId: string, rating: 'up' | 'down', comment?: string) {
+    if (!conversation) return;
+    try {
+      await api.submitMessageFeedback(conversation.conversation_id, messageId, rating, comment);
+      const refreshed = await api.getConversation(conversation.conversation_id);
+      onConversationUpdated(refreshed);
+    } catch (err) {
+      setChatError(err instanceof ApiError ? err.message : 'Unable to save feedback.');
+    }
+  }
   async function handleConfirmResolved(resolved: boolean) {
     if (!conversation) return;
     try {
@@ -238,6 +248,7 @@ export function SupportChatView({
                   decidingId={decidingId}
                   onDecision={handleApprovalDecision}
                   onConfirmResolved={handleConfirmResolved}
+                  onFeedback={handleFeedback}
                   onOpenTicket={onOpenTicket}
                 />
               ))
@@ -314,7 +325,7 @@ export function SupportChatView({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".pdf,.docx,.txt,.md"
+                    accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg"
                     style={{ display: 'none' }}
                     onChange={(e) => void handleFileSelected(e.target.files?.[0])}
                   />
@@ -328,7 +339,7 @@ export function SupportChatView({
                     <span>{uploading ? 'Indexing...' : 'Attach file'}</span>
                   </button>
                   <span className="composer-hint">
-                    Private to this conversation (PDF, DOCX, TXT, MD). Do not enter passwords or MFA codes.
+                    Private to this conversation (PDF, DOCX, TXT, MD, PNG, JPG). Do not enter passwords or MFA codes, or upload screenshots showing secrets.
                   </span>
                 </div>
                 <button type="submit" className="btn btn-navy btn-sm composer-send-btn" disabled={sending || !input.trim()}>
@@ -452,6 +463,7 @@ interface MessageItemProps {
   decidingId: string | null;
   onDecision: (approval: ApprovalRequestModel, decision: 'approve' | 'reject') => void;
   onConfirmResolved: (resolved: boolean) => void;
+  onFeedback: (messageId: string, rating: 'up' | 'down', comment?: string) => void;
   onOpenTicket: (ticketId: string) => void;
 }
 
@@ -462,7 +474,9 @@ function getUserInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-function MessageItem({ msg, user, decidingId, onDecision, onConfirmResolved, onOpenTicket }: MessageItemProps) {
+function MessageItem({ msg, user, decidingId, onDecision, onConfirmResolved, onFeedback, onOpenTicket }: MessageItemProps) {
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackComment, setFeedbackComment] = useState('');
   if (msg.role === 'user') {
     return (
       <div className="msg-row user">
@@ -633,6 +647,52 @@ function MessageItem({ msg, user, decidingId, onDecision, onConfirmResolved, onO
                 </span>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenTicket(msg.ticket_id!)}>
                   View ticket
+                </button>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${msg.feedback_rating === 'up' ? 'btn-success' : 'btn-secondary'}`}
+                onClick={() => onFeedback(msg.message_id, 'up')}
+                aria-label="Helpful answer"
+              >
+                Thumbs up
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${msg.feedback_rating === 'down' ? 'btn-danger' : 'btn-secondary'}`}
+                onClick={() => {
+                  setFeedbackOpen(true);
+                  onFeedback(msg.message_id, 'down');
+                }}
+                aria-label="Unhelpful answer"
+              >
+                Thumbs down
+              </button>
+              {msg.feedback_rating && (
+                <span className="composer-hint">Feedback recorded ({msg.feedback_rating})</span>
+              )}
+            </div>
+            {feedbackOpen && (
+              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                <input
+                  type="text"
+                  className="text-input"
+                  placeholder="Optional feedback comment (no passwords/secrets)..."
+                  value={feedbackComment}
+                  onChange={(e) => setFeedbackComment(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    onFeedback(msg.message_id, msg.feedback_rating || 'down', feedbackComment);
+                    setFeedbackOpen(false);
+                  }}
+                >
+                  Save
                 </button>
               </div>
             )}

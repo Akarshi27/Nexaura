@@ -14,9 +14,9 @@ services:
       - key: LOG_LEVEL
         value: INFO
       - key: ALLOW_DEMO_LOGIN_HINTS
-        value: "true"
+        value: "false"
       - key: SEED_DEMO_USERS
-        value: "true"
+        value: "false"
       - key: SEED_SAMPLE_KB
         value: "true"
       - key: ENABLE_GRIDFS_BACKUP
@@ -73,6 +73,44 @@ services:
         value: "5"
       - key: APPROVAL_TTL_MINUTES
         value: "15"
+      - key: SLA_P1_RESPONSE_MINUTES
+        value: "15"
+      - key: SLA_P1_RESOLUTION_MINUTES
+        value: "240"
+      - key: SLA_P2_RESPONSE_MINUTES
+        value: "60"
+      - key: SLA_P2_RESOLUTION_MINUTES
+        value: "480"
+      - key: SLA_P3_RESPONSE_MINUTES
+        value: "240"
+      - key: SLA_P3_RESOLUTION_MINUTES
+        value: "4320"
+      - key: SLA_P4_RESPONSE_MINUTES
+        value: "1440"
+      - key: SLA_P4_RESOLUTION_MINUTES
+        value: "7200"
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: DEV_DEMO_REVEAL_PIN
+        sync: false
+      - key: DEMO_EMP_ALEX_PASSWORD
+        sync: false
+      - key: DEMO_EMP_MAYA_PASSWORD
+        sync: false
+      - key: DEMO_ENG_JORDAN_PASSWORD
+        sync: false
+      - key: DEMO_ADM_SAM_PASSWORD
+        sync: false
+      - key: DEMO_SA_PASSWORD
+        sync: false
       - key: DEMO_EMP_ALEX_CODE
         sync: false
       - key: DEMO_EMP_MAYA_CODE

@@ -20,15 +20,22 @@ from app.models.schemas import (
     ConversationSummary,
     DocumentRecord,
     DocumentScope,
+    FeedbackRequest,
     IssueCategory,
     Priority,
     UserPublic,
     utc_now_iso,
 )
 from app.orchestration.graph import run_copilot_turn
-from app.rag.store import delete_document_from_gridfs, get_chroma_collection, ingest_document
+from app.rag.store import (
+    delete_document_from_gridfs,
+    get_chroma_collection,
+    ingest_document,
+    ingest_screenshot_document,
+)
 from app.security.guardrails import check_rate_limit, sanitize_and_detect_secrets
 from app.services.audit import record_audit_event
+from app.services.feedback_and_gaps import submit_message_feedback
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 
@@ -248,12 +255,14 @@ async def send_message(
     has_attachments = len(conv.get("attached_documents", [])) > 0
     prior_user_msgs = [m.get("content", "") for m in conv.get("messages", []) if m.get("role") == "user"]
     context_text = "\n".join(prior_user_msgs[-3:])
+    screenshot_context = conv.get("latest_screenshot_text") or ""
     state = run_copilot_turn(
         conversation_id=conversation_id,
         user=current_user,
         message=safe_user_content,
         has_attachments=has_attachments,
         context_text=context_text,
+        screenshot_context=screenshot_context,
         sensitive_detected=had_secrets,
     )
 
@@ -314,26 +323,43 @@ async def upload_conversation_document(
     file: UploadFile = File(...),
     current_user: UserPublic = Depends(get_current_user),
 ) -> DocumentRecord:
-    """Attach a private PDF/DOCX/TXT/MD document scoped strictly to this owner and conversation."""
+    """Attach a private PDF/DOCX/TXT/MD document or PNG/JPG error screenshot scoped strictly to this owner and conversation."""
     db = get_db()
     _require_owned_conversation(conversation_id, current_user)
     content = await file.read()
-    record = ingest_document(
-        filename=file.filename or "attachment.txt",
-        content=content,
-        content_type=file.content_type or "text/plain",
-        scope=DocumentScope.CONVERSATION,
-        owner_user_id=current_user.user_id,
-        conversation_id=conversation_id,
-        category="employee_attachment",
-        db=db,
-    )
+    filename = file.filename or "attachment.txt"
+    ext = Path(filename).suffix.lower()
+
+    extra_conv_set: dict = {"updated_at": utc_now_iso()}
+    if ext in {".png", ".jpg", ".jpeg"}:
+        record, safe_text, _ = ingest_screenshot_document(
+            filename=filename,
+            content=content,
+            content_type=file.content_type or "image/png",
+            owner_user_id=current_user.user_id,
+            conversation_id=conversation_id,
+            db=db,
+        )
+        extra_conv_set["latest_screenshot_text"] = safe_text
+    else:
+        record = ingest_document(
+            filename=filename,
+            content=content,
+            content_type=file.content_type or "text/plain",
+            scope=DocumentScope.CONVERSATION,
+            owner_user_id=current_user.user_id,
+            conversation_id=conversation_id,
+            category="employee_attachment",
+            db=db,
+        )
     attachment_summary = {
         "document_id": record.document_id,
+        "title": record.title,
         "filename": record.filename,
         "size_bytes": record.size_bytes,
         "chunk_count": record.chunk_count,
         "scope": record.scope.value,
+        "category": record.category,
         "ingestion_status": record.ingestion_status,
         "created_at": record.created_at,
     }
@@ -341,10 +367,26 @@ async def upload_conversation_document(
         {"conversation_id": conversation_id},
         {
             "$push": {"attached_documents": attachment_summary},
-            "$set": {"updated_at": utc_now_iso()},
+            "$set": extra_conv_set,
         },
     )
     return record
+
+
+@router.post("/{conversation_id}/messages/{message_id}/feedback")
+async def rate_assistant_message(
+    conversation_id: str,
+    message_id: str,
+    payload: FeedbackRequest,
+    current_user: UserPublic = Depends(get_current_user),
+) -> dict:
+    """Submit thumbs up/down feedback with optional comment on an assistant message."""
+    return submit_message_feedback(
+        conversation_id=conversation_id,
+        message_id=message_id,
+        payload=payload,
+        current_user=current_user,
+    )
 
 
 @router.get("/{conversation_id}/documents", response_model=List[DocumentRecord])

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { AmbientBubbles } from './components/AmbientBubbles';
 import {
   BrandMark,
+  IconBell,
   IconChat,
   IconDocument,
   IconLogout,
@@ -16,7 +17,7 @@ import { LoginView } from './features/auth/LoginView';
 import { SupportChatView } from './features/chat/SupportChatView';
 import { TicketsView } from './features/tickets/TicketsView';
 import { api, getStoredToken, setStoredToken } from './services/api';
-import type { ConversationDetail, ConversationSummary, TokenResponse, UserPublic } from './types/api';
+import type { ConversationDetail, ConversationSummary, NotificationModel, TokenResponse, UserPublic } from './types/api';
 
 type NavTab = 'chat' | 'my_tickets' | 'ticket_queue' | 'knowledge' | 'governance';
 
@@ -53,6 +54,10 @@ export function App() {
   const [activeConversation, setActiveConversation] = useState<ConversationDetail | null>(null);
   const [historyQuery, setHistoryQuery] = useState('');
   const [focusedTicketId, setFocusedTicketId] = useState<string | null>(null);
+  const [kbDraftTopic, setKbDraftTopic] = useState<string | null>(null);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationModel[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [cursor, setCursor] = useState<{ x: number; y: number; active: boolean }>({
     x: 0.5,
     y: 0.5,
@@ -83,9 +88,23 @@ export function App() {
     setConversations(list);
   }
 
+  async function refreshNotifications() {
+    try {
+      const [list, countRes] = await Promise.all([
+        api.listNotifications(),
+        api.getUnreadNotificationCount(),
+      ]);
+      setNotifications(list);
+      setUnreadCount(countRes.unread_count);
+    } catch {
+      // ignore transient notification polling errors
+    }
+  }
+
   useEffect(() => {
     if (!user) return;
     void refreshConversations(historyQuery);
+    void refreshNotifications();
   }, [user, historyQuery]);
 
   function handleLoginSuccess(res: TokenResponse) {
@@ -184,8 +203,75 @@ export function App() {
               <BrandMark size={24} />
               <span className="brand-name">NEXAURA</span>
             </div>
-            <span className="brand-env">IT COPILOT</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-label="Notifications"
+              title="Notifications"
+              onClick={() => {
+                setNotificationsOpen((prev) => !prev);
+                void refreshNotifications();
+              }}
+              style={{ position: 'relative', padding: '4px 8px' }}
+            >
+              <IconBell size={14} />
+              {unreadCount > 0 && (
+                <span className="badge badge-danger tabular" style={{ marginLeft: 4 }}>
+                  {unreadCount}
+                </span>
+              )}
+            </button>
           </div>
+          {notificationsOpen && (
+            <div className="panel-box" style={{ marginTop: 8, padding: 10, maxHeight: 260, overflowY: 'auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <strong style={{ fontSize: 12 }}>Notifications</strong>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    className="auth-link-btn"
+                    style={{ fontSize: 11 }}
+                    onClick={() => {
+                      void api.markAllNotificationsRead().then(() => refreshNotifications());
+                    }}
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              {notifications.length === 0 ? (
+                <div className="composer-hint">No notifications yet.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {notifications.slice(0, 12).map((n) => (
+                    <button
+                      key={n.notification_id}
+                      type="button"
+                      className="history-item"
+                      style={{
+                        textAlign: 'left',
+                        background: n.read ? 'transparent' : 'var(--surface-blue)',
+                        padding: 6,
+                        borderRadius: 6,
+                      }}
+                      onClick={() => {
+                        if (!n.read) {
+                          void api.markNotificationRead(n.notification_id).then(() => refreshNotifications());
+                        }
+                        if (n.ticket_id) {
+                          setNotificationsOpen(false);
+                          handleOpenTicket(n.ticket_id);
+                        }
+                      }}
+                    >
+                      <div style={{ fontSize: 12, fontWeight: n.read ? 500 : 700 }}>{n.title}</div>
+                      <div className="composer-hint" style={{ fontSize: 11 }}>{n.message}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <button type="button" className="btn new-chat-btn" onClick={() => void handleNewConversation()}>
             <IconPlus size={15} />
             <span>New conversation</span>
@@ -337,8 +423,24 @@ export function App() {
       {activeTab === 'ticket_queue' && isStaff && (
         <TicketsView user={user} mode="queue" initialTicketId={focusedTicketId} />
       )}
-      {activeTab === 'knowledge' && isAdmin && <AdminView section="knowledge" currentUser={user} />}
-      {activeTab === 'governance' && isAdmin && <AdminView section="governance" currentUser={user} />}
+      {activeTab === 'knowledge' && isAdmin && (
+        <AdminView
+          section="knowledge"
+          currentUser={user}
+          initialDraftTopic={kbDraftTopic}
+          onClearDraftTopic={() => setKbDraftTopic(null)}
+        />
+      )}
+      {activeTab === 'governance' && isAdmin && (
+        <AdminView
+          section="governance"
+          currentUser={user}
+          onCreateKbFromGap={(topic) => {
+            setKbDraftTopic(topic);
+            setActiveTab('knowledge');
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -27,7 +27,6 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 EMAIL_REGEX = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 SPECIAL_CHAR_REGEX = re.compile(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>/?~`]")
-DEV_DEMO_REVEAL_PIN = "1554"
 
 
 class DemoAccountHint(BaseModel):
@@ -240,21 +239,23 @@ async def list_demo_accounts() -> List[DemoAccountHint]:
             department=u["department"],
         )
         for u in get_demo_seed_users()
+        if u.get("demo_password") and u.get("demo_access_code")
     ]
 
 
 @router.post("/demo-accounts/reveal", response_model=DemoRevealResponse)
 async def reveal_demo_account_password(payload: DemoRevealRequest) -> DemoRevealResponse:
-    """Reveal a specific local dev demo password and access code only after validating the dev PIN."""
+    """Reveal a specific local dev demo password and access code only after validating the env PIN."""
     settings = get_settings()
-    if not settings.demo_hints_enabled:
+    expected_pin = settings.dev_demo_reveal_pin.strip()
+    if not settings.demo_hints_enabled or not expected_pin:
         raise AppError(404, "NOT_FOUND", "Demo account hints are disabled.")
-    if payload.pin.strip() != DEV_DEMO_REVEAL_PIN:
+    if payload.pin.strip() != expected_pin:
         raise AppError(403, "INVALID_PIN", "Incorrect demo reveal PIN.")
 
     email_norm = payload.email.strip().lower()
     matched = next((u for u in get_demo_seed_users() if u["email"].lower() == email_norm), None)
-    if not matched:
+    if not matched or not matched.get("demo_password") or not matched.get("demo_access_code"):
         raise AppError(404, "DEMO_ACCOUNT_NOT_FOUND", "Demo account not found.")
     return DemoRevealResponse(
         email=matched["email"],

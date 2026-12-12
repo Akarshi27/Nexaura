@@ -59,24 +59,23 @@ npm run dev
 ```
 Open `http://localhost:5173` in a desktop browser. Vite proxies `/api` requests to `http://127.0.0.1:8000`.
 
-## Local Demo Accounts (Development Only)
+## Local Role Accounts & Access Codes (Development Only)
 
-| Role | Email | Password |
-|---|---|---|
-| Employee (1) | `alex.rivera@northstar.example` | `DemoEmployee!2026` |
-| Employee (2) | `maya.patel@northstar.example` | `DemoEmployee!2026` |
-| Support Engineer | `jordan.chen@northstar.example` | `DemoEngineer!2026` |
-| Administrator | `sam.admin@northstar.example` | `DemoAdmin!2026` |
+No passwords or personal access codes are stored in source code or documentation.
+
+- **Local development**: Set `DEMO_EMP_ALEX_PASSWORD`, `DEMO_EMP_MAYA_PASSWORD`, `DEMO_ENG_JORDAN_PASSWORD`, `DEMO_ADM_SAM_PASSWORD`, `DEMO_SA_PASSWORD` along with matching `DEMO_*_CODE` values (and optional `DEV_DEMO_REVEAL_PIN`) in `.env` before starting the backend with `APP_ENV=development` and `SEED_DEMO_USERS=true`.
+- **Production (`APP_ENV=production`)**: Demo login hints, credential reveal endpoints, and hardcoded demo seeding are automatically disabled (`404`). Provision users by issuing role-prefixed personal access codes (`EMP-`, `SUP-`, `ADM-`, `SA-`) from **Administration & Audit Log** (Super Admin / Admin) and letting each user register via **Sign Up**.
 
 ## API Endpoints Summary
 
 - **System:** `GET /api/health`
-- **Auth:** `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/auth/demo-accounts` (dev only), `POST /api/auth/demo-accounts/reveal` (dev only, PIN-gated)
-- **Conversations & Private Uploads:** `GET /api/conversations`, `POST /api/conversations`, `GET /api/conversations/{id}`, `DELETE /api/conversations/{id}`, `POST /api/conversations/{id}/messages`, `POST /api/conversations/{id}/documents`, `GET /api/conversations/{id}/documents`, `POST /api/conversations/{id}/confirm-resolved`
-- **Knowledge & Downloads:** `GET /api/knowledge/shared`, `POST /api/knowledge/shared` (admin), `DELETE /api/knowledge/shared/{id}` (admin), `GET /api/knowledge/search`, `GET /api/documents/{id}/download`
+- **Auth:** `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/auth/demo-accounts` (non-prod only), `POST /api/auth/demo-accounts/reveal` (non-prod only, env-PIN-gated)
+- **Conversations & Uploads:** `GET /api/conversations`, `POST /api/conversations`, `GET /api/conversations/{id}`, `DELETE /api/conversations/{id}`, `POST /api/conversations/{id}/messages`, `POST /api/conversations/{id}/messages/{message_id}/feedback`, `POST /api/conversations/{id}/documents` (`.pdf,.docx,.txt,.md,.png,.jpg,.jpeg`), `GET /api/conversations/{id}/documents`, `POST /api/conversations/{id}/confirm-resolved`
+- **Knowledge & Downloads:** `GET /api/knowledge/shared`, `POST /api/knowledge/shared`, `GET /api/knowledge/shared/{id}/content`, `PUT /api/knowledge/shared/{id}`, `DELETE /api/knowledge/shared/{id}` (admin/super_admin), `GET /api/knowledge/search`, `GET /api/documents/{id}/download`
 - **Approvals:** `GET /api/approvals/{id}`, `POST /api/approvals/{id}/decide`
-- **Tickets:** `GET /api/tickets`, `POST /api/tickets`, `GET /api/tickets/{id}`, `PATCH /api/tickets/{id}`, `GET /api/tickets/assignees/list` (engineer/admin)
-- **Admin & Audit:** `GET /api/admin/users`, `PATCH /api/admin/users/{id}/role`, `GET /api/admin/audit-events`, `GET /api/admin/system-status`
+- **Tickets & SLA/AI Assist:** `GET /api/tickets`, `POST /api/tickets`, `GET /api/tickets/{id}`, `PATCH /api/tickets/{id}`, `POST /api/tickets/{id}/ai-assist`, `GET /api/tickets/assignees/list` (staff)
+- **Notifications:** `GET /api/notifications`, `GET /api/notifications/unread-count`, `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all`
+- **Admin, Analytics & Governance:** `GET /api/admin/users`, `PATCH /api/admin/users/{id}/role`, `GET /api/admin/access-codes`, `POST /api/admin/access-codes`, `POST /api/admin/users/{id}/reissue-code`, `POST /api/admin/access-codes/backfill`, `GET /api/admin/analytics`, `GET /api/admin/knowledge-gaps`, `GET /api/admin/audit-events`, `GET /api/admin/system-status`
 
 ## Cloud Deployment (MongoDB Atlas, Render, Vercel)
 
@@ -105,5 +104,4 @@ npm test
 
 ## Known Limitations
 - Simulated IT APIs use deterministic in-memory state (`SIM_STATE`) per backend process rather than persistent external CMDB/directory infrastructure.
-- Default embeddings use deterministic local 384-d subword hashing (`EMBEDDING_PROVIDER=local_deterministic`) so retrieval works offline without downloading large transformer weights; `sentence_transformers` can be enabled in `.env` when desired.
-- Live LLM generation requires providing a valid `GROK_API_KEY`, `OPENAI_API_KEY`, or `GEMINI_API_KEY` in `.env`.
+- Live Gemini generation, hybrid `gemini-embedding-2` semantic search, and screenshot text extraction require setting `GEMINI_API_KEY` (with `LLM_PROVIDER=gemini` and `EMBEDDING_PROVIDER=gemini`). Offline `deterministic` / `local_deterministic` modes remain supported for automated tests.

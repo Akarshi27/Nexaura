@@ -177,3 +177,17 @@ export function IconArrowLeft({ size = 15, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function IconBell({ size = 15, ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+      <path
+        d="M8 2.2C5.8 2.2 4.5 3.8 4.5 6.1V8.8L3.2 10.6H12.8L11.5 8.8V6.1C11.5 3.8 10.2 2.2 8 2.2Z"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+      <path d="M6.6 12.2C6.9 13 7.4 13.4 8 13.4C8.6 13.4 9.1 13 9.4 12.2" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
+    </svg>
+  );
+}

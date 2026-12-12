@@ -1,11 +1,14 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 afterEach(cleanup);
 import { AssistantMascot } from './components/AssistantMascot';
+import { AdminView } from './features/admin/AdminView';
 import { LoginView } from './features/auth/LoginView';
 import { SupportChatView } from './features/chat/SupportChatView';
-import type { ConversationDetail, UserPublic } from './types/api';
+import { TicketsView } from './features/tickets/TicketsView';
+import { api } from './services/api';
+import type { ConversationDetail, TicketModel, UserPublic } from './types/api';
 
 const demoUser: UserPublic = {
   user_id: 'usr-emp-alex',
@@ -125,5 +128,127 @@ describe('NEXAURA UI components', () => {
     const hideButtons = screen.getAllByRole('button', { name: /Hide details/i });
     fireEvent.click(hideButtons[hideButtons.length - 1]);
     expect(screen.queryByLabelText(/Contextual workflow details/i)).toBeNull();
+
+    // Thumbs up / down feedback buttons present and open comment input
+    expect(screen.getByRole('button', { name: /^Helpful answer$/i })).toBeTruthy();
+    const downBtn = screen.getByRole('button', { name: /^Unhelpful answer$/i });
+    vi.spyOn(api, 'submitMessageFeedback').mockResolvedValueOnce({ message_id: 'M2', rating: 'down' });
+    fireEvent.click(downBtn);
+    expect(screen.getByPlaceholderText(/Optional feedback comment/i)).toBeTruthy();
+  });
+
+  it('renders SLA Overdue badge and AI Assist review panel for support engineers', async () => {
+    const engUser: UserPublic = {
+      user_id: 'usr-eng-jordan',
+      email: 'jordan.chen@northstar.example',
+      full_name: 'Jordan Chen',
+      department: 'Enterprise IT Support',
+      role: 'support_engineer',
+      assigned_queues: ['Network Operations'],
+      is_active: true,
+      created_at: '2026-12-06T10:00:00Z',
+    };
+    const sampleTicket: TicketModel = {
+      ticket_id: 'TKT-OVERDUE1',
+      title: 'VPN Gateway Down',
+      description: 'Stuck connecting to vpn.northstar.example',
+      category: 'network',
+      priority: 'P1',
+      status: 'Escalated',
+      requester_id: 'usr-emp-alex',
+      requester_name: 'Alex Rivera',
+      requester_email: 'alex.rivera@northstar.example',
+      assigned_queue: 'Network Operations',
+      assigned_to_id: 'usr-eng-jordan',
+      assigned_to_name: 'Jordan Chen',
+      source_references: [],
+      diagnostic_evidence: [],
+      notes: [],
+      history: [],
+      is_overdue: true,
+      overdue_escalated: true,
+      resolution_due_at: '2026-12-06T12:00:00Z',
+      created_at: '2026-12-06T08:00:00Z',
+      updated_at: '2026-12-06T12:05:00Z',
+    };
+    vi.spyOn(api, 'listTickets').mockResolvedValueOnce([sampleTicket]);
+    vi.spyOn(api, 'listAssignees').mockResolvedValueOnce([]);
+    vi.spyOn(api, 'getTicketAIAssist').mockResolvedValueOnce({
+      ticket_id: 'TKT-OVERDUE1',
+      summary: 'VPN issue detected on gateway.',
+      suggested_reply: 'Hi Alex, please verify your tunnel client version.',
+      sources: [],
+      offline_mode: true,
+    });
+
+    render(<TicketsView user={engUser} mode="queue" initialTicketId="TKT-OVERDUE1" />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Overdue/i).length).toBeGreaterThanOrEqual(1);
+    });
+    const assistBtn = await screen.findByRole('button', { name: /Get AI Assist/i });
+    fireEvent.click(assistBtn);
+    await waitFor(() => {
+      expect(screen.getByDisplayValue(/Hi Alex, please verify your tunnel client version./i)).toBeTruthy();
+    });
+    expect(screen.getByRole('button', { name: /Send reply to employee/i })).toBeTruthy();
+  });
+
+  it('renders admin analytics charts and Create KB doc button for knowledge gaps', async () => {
+    const adminUser: UserPublic = {
+      user_id: 'usr-adm-sam',
+      email: 'sam.admin@northstar.example',
+      full_name: 'Samira Al-Mansoor',
+      department: 'IT Governance',
+      role: 'admin',
+      is_active: true,
+      created_at: '2026-12-06T10:00:00Z',
+    };
+    vi.spyOn(api, 'listUsers').mockResolvedValueOnce([]);
+    vi.spyOn(api, 'listAuditEvents').mockResolvedValueOnce([]);
+    vi.spyOn(api, 'getSystemStatus').mockResolvedValueOnce({
+      mongodb_connected: true,
+      llm_provider: 'deterministic',
+      llm_model: 'deterministic',
+      counts: {
+        users: 5,
+        conversations: 2,
+        tickets: 1,
+        documents_shared: 53,
+        documents_private: 0,
+        approvals_pending: 0,
+        audit_events: 10,
+      },
+    });
+    vi.spyOn(api, 'listAccessCodes').mockResolvedValueOnce([]);
+    vi.spyOn(api, 'getAdminAnalytics').mockResolvedValueOnce({
+      total_tickets: 3,
+      volume_over_time: [{ date: '2026-12-10', count: 3 }],
+      by_priority: { P1: 1, P3: 2 },
+      by_category: { network: 2, security: 1 },
+      by_status: { Open: 2, Escalated: 1 },
+      avg_resolution_hours: 1.5,
+      sla_breaches: 1,
+    });
+    vi.spyOn(api, 'getKnowledgeGaps').mockResolvedValueOnce([
+      {
+        gap_id: 'GAP-1',
+        group_key: 'linux vpn cert',
+        topic: 'Linux VPN certificate trust error',
+        reason: 'no_kb_match',
+        count: 2,
+        sample_queries: ['How to trust Linux VPN root cert?'],
+        comments: ['Missing Linux steps'],
+        latest_at: '2026-12-10T10:00:00Z',
+      },
+    ]);
+
+    const onGapClick = vi.fn();
+    render(<AdminView section="governance" currentUser={adminUser} onCreateKbFromGap={onGapClick} />);
+    await waitFor(() => {
+      expect(screen.getByText(/Total Tickets: 3/i)).toBeTruthy();
+      expect(screen.getByText(/Linux VPN certificate trust error/i)).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Create KB doc/i }));
+    expect(onGapClick).toHaveBeenCalledWith('Linux VPN certificate trust error');
   });
 });

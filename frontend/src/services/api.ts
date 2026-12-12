@@ -1,6 +1,7 @@
 import type {
   AccessCodeIssuedResponse,
   AccessCodeSummary,
+  AdminAnalytics,
   ApprovalRequestModel,
   AssigneeOption,
   AuditEvent,
@@ -9,9 +10,12 @@ import type {
   DemoAccountHint,
   DocumentRecord,
   IssueCategory,
+  KnowledgeGapEntry,
+  NotificationModel,
   Priority,
   Role,
   SystemStatus,
+  TicketAIAssistResponse,
   TicketModel,
   TicketStatus,
   TokenResponse,
@@ -331,5 +335,49 @@ export const api = {
 
   getSystemStatus(): Promise<SystemStatus> {
     return request<SystemStatus>('/api/admin/system-status');
+  },
+
+  submitMessageFeedback(
+    conversationId: string,
+    messageId: string,
+    rating: 'up' | 'down',
+    comment?: string,
+  ): Promise<{ message_id: string; rating: string; comment?: string | null }> {
+    return request(`/api/conversations/${conversationId}/messages/${messageId}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({ rating, comment: comment || null }),
+    });
+  },
+
+  listNotifications(): Promise<NotificationModel[]> {
+    return request<NotificationModel[]>('/api/notifications');
+  },
+
+  getUnreadNotificationCount(): Promise<{ unread_count: number }> {
+    return request<{ unread_count: number }>('/api/notifications/unread-count');
+  },
+
+  markNotificationRead(notificationId: string): Promise<NotificationModel> {
+    return request<NotificationModel>(`/api/notifications/${notificationId}/read`, { method: 'POST' });
+  },
+
+  markAllNotificationsRead(): Promise<{ marked_read: number }> {
+    return request<{ marked_read: number }>('/api/notifications/read-all', { method: 'POST' });
+  },
+
+  getKnowledgeGaps(): Promise<KnowledgeGapEntry[]> {
+    return request<KnowledgeGapEntry[]>('/api/admin/knowledge-gaps');
+  },
+
+  getAdminAnalytics(startDate?: string, endDate?: string): Promise<AdminAnalytics> {
+    const params = new URLSearchParams();
+    if (startDate) params.set('start_date', startDate);
+    if (endDate) params.set('end_date', endDate);
+    const qs = params.toString();
+    return request<AdminAnalytics>(`/api/admin/analytics${qs ? `?${qs}` : ''}`);
+  },
+
+  getTicketAIAssist(ticketId: string): Promise<TicketAIAssistResponse> {
+    return request<TicketAIAssistResponse>(`/api/tickets/${ticketId}/ai-assist`, { method: 'POST' });
   },
 };

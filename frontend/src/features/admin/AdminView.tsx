@@ -3,8 +3,10 @@ import { ApiError, api } from '../../services/api';
 import type {
   AccessCodeIssuedResponse,
   AccessCodeSummary,
+  AdminAnalytics,
   AuditEvent,
   DocumentRecord,
+  KnowledgeGapEntry,
   Role,
   SystemStatus,
   UserPublic,
@@ -13,19 +15,70 @@ import type {
 interface AdminViewProps {
   section: 'knowledge' | 'governance';
   currentUser: UserPublic;
+  initialDraftTopic?: string | null;
+  onClearDraftTopic?: () => void;
+  onCreateKbFromGap?: (topic: string) => void;
 }
 
-export function AdminView({ section, currentUser }: AdminViewProps) {
+function BarChartSection({ title, entries }: { title: string; entries: [string, number][] }) {
+  const maxVal = Math.max(1, ...entries.map(([, v]) => v));
+  return (
+    <div style={{ flex: '1 1 240px', border: '1px solid var(--line)', borderRadius: 8, padding: 12 }}>
+      <div className="section-subhead" style={{ marginBottom: 8 }}>{title}</div>
+      {entries.length === 0 ? (
+        <div className="composer-hint">No data in range.</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {entries.map(([label, val]) => (
+            <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <div style={{ width: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={label}>
+                {label.replace(/_/g, ' ')}
+              </div>
+              <div style={{ flex: 1, background: 'var(--surface-soft)', borderRadius: 4, height: 10, overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${Math.round((val / maxVal) * 100)}%`,
+                    height: '100%',
+                    background: 'var(--navy)',
+                  }}
+                />
+              </div>
+              <span className="tabular" style={{ minWidth: 24, textAlign: 'right', fontWeight: 600 }}>{val}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AdminView({
+  section,
+  currentUser,
+  initialDraftTopic,
+  onClearDraftTopic,
+  onCreateKbFromGap,
+}: AdminViewProps) {
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
   const [users, setUsers] = useState<UserPublic[]>([]);
   const [accessCodes, setAccessCodes] = useState<AccessCodeSummary[]>([]);
   const [audits, setAudits] = useState<AuditEvent[]>([]);
   const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
+  const [gaps, setGaps] = useState<KnowledgeGapEntry[]>([]);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [category, setCategory] = useState('general');
+  const [category, setCategory] = useState('knowledge_general');
   const [eventFilter, setEventFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  // Draft markdown creation (used directly or from Knowledge Gaps)
+  const [showDraftForm, setShowDraftForm] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftCategory, setDraftCategory] = useState('knowledge_general');
+  const [draftContent, setDraftContent] = useState('');
 
   // Knowledge edit state
   const [editingDoc, setEditingDoc] = useState<{
@@ -55,16 +108,20 @@ export function AdminView({ section, currentUser }: AdminViewProps) {
 
   async function loadGovernance() {
     try {
-      const [u, a, s, c] = await Promise.all([
+      const [u, a, s, c, an, g] = await Promise.all([
         api.listUsers(),
         api.listAuditEvents(eventFilter || undefined),
         api.getSystemStatus(),
         api.listAccessCodes(),
+        api.getAdminAnalytics(startDate || undefined, endDate || undefined),
+        api.getKnowledgeGaps(),
       ]);
       setUsers(u);
       setAudits(a);
       setStatus(s);
       setAccessCodes(c);
+      setAnalytics(an);
+      setGaps(g);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load governance data.');
     }
@@ -77,7 +134,41 @@ export function AdminView({ section, currentUser }: AdminViewProps) {
     } else {
       void loadGovernance();
     }
-  }, [section, eventFilter]);
+  }, [section, eventFilter, startDate, endDate]);
+
+  useEffect(() => {
+    if (section === 'knowledge' && initialDraftTopic) {
+      setShowDraftForm(true);
+      setDraftTitle(initialDraftTopic);
+      setDraftContent(
+        `# ${initialDraftTopic}\n\n**Category:** General IT\n\n## Overview\nApproved IT guidance for: ${initialDraftTopic}.\n\n## Resolution Steps\n1. Verify prerequisites.\n2. Apply standard remediation.\n3. Escalate via IT Support Ticket if unresolved.\n`,
+      );
+      onClearDraftTopic?.();
+    }
+  }, [section, initialDraftTopic]);
+
+  async function handleCreateDraftDoc(e: FormEvent) {
+    e.preventDefault();
+    if (!draftTitle.trim() || !draftContent.trim()) return;
+    setError(null);
+    setMessage(null);
+    try {
+      const slug = draftTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 48) || 'kb_article';
+      const file = new File([draftContent], `${slug}.md`, { type: 'text/markdown' });
+      const rec = await api.uploadSharedKnowledge(file, draftCategory);
+      setMessage(`Created & indexed KB document '${rec.title || rec.filename}' (${rec.chunk_count} chunks).`);
+      setShowDraftForm(false);
+      setDraftTitle('');
+      setDraftContent('');
+      await loadKnowledge();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to create KB document.');
+    }
+  }
 
   async function handleUpload(e: FormEvent) {
     e.preventDefault();
@@ -230,8 +321,59 @@ export function AdminView({ section, currentUser }: AdminViewProps) {
                   <button type="submit" className="btn btn-primary btn-sm" disabled={!uploadFile}>
                     Upload & index
                   </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setShowDraftForm((v) => !v)}
+                  >
+                    {showDraftForm ? 'Hide author form' : 'Write Markdown KB doc'}
+                  </button>
                 </div>
               </form>
+
+              {showDraftForm && (
+                <form className="panel-box" onSubmit={handleCreateDraftDoc}>
+                  <div className="section-subhead">Create Approved Markdown KB Document</div>
+                  <div className="filters-row" style={{ marginBottom: 8 }}>
+                    <input
+                      className="text-input"
+                      placeholder="KB Article Title"
+                      value={draftTitle}
+                      onChange={(e) => setDraftTitle(e.target.value)}
+                      required
+                    />
+                    <select
+                      className="select-input"
+                      style={{ width: 190 }}
+                      value={draftCategory}
+                      onChange={(e) => setDraftCategory(e.target.value)}
+                    >
+                      <option value="knowledge_general">General / Service Desk</option>
+                      <option value="network">Network</option>
+                      <option value="hardware">Hardware</option>
+                      <option value="software">Software</option>
+                      <option value="identity_access">Identity & Access</option>
+                      <option value="security">Security</option>
+                    </select>
+                  </div>
+                  <div className="field-group">
+                    <textarea
+                      className="textarea-input"
+                      rows={6}
+                      value={draftContent}
+                      onChange={(e) => setDraftContent(e.target.value)}
+                      placeholder="# Title..."
+                      required
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button type="submit" className="btn btn-primary btn-sm">Create & index KB doc</button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowDraftForm(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {editingDoc && (
                 <form className="panel-box" onSubmit={handleSaveEditDoc}>
@@ -359,6 +501,121 @@ export function AdminView({ section, currentUser }: AdminViewProps) {
                   )}
                 </div>
               )}
+
+              <div className="panel-box">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  <div className="section-subhead" style={{ marginBottom: 0 }}>IT Support Analytics</div>
+                  <div className="filters-row">
+                    <label className="composer-hint" htmlFor="analytics-start">From</label>
+                    <input
+                      id="analytics-start"
+                      type="date"
+                      className="text-input"
+                      style={{ width: 150 }}
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                    />
+                    <label className="composer-hint" htmlFor="analytics-end">To</label>
+                    <input
+                      id="analytics-end"
+                      type="date"
+                      className="text-input"
+                      style={{ width: 150 }}
+                      value={endDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                    />
+                    {(startDate || endDate) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setStartDate('');
+                          setEndDate('');
+                        }}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {analytics ? (
+                  analytics.total_tickets === 0 ? (
+                    <div className="composer-hint">No tickets found for the selected date range.</div>
+                  ) : (
+                    <>
+                      <div className="badge-row" style={{ marginBottom: 12 }}>
+                        <span className="badge badge-navy tabular">Total Tickets: {analytics.total_tickets}</span>
+                        <span className="badge tabular">
+                          Avg Resolution: {analytics.avg_resolution_hours !== null ? `${analytics.avg_resolution_hours}h` : 'N/A'}
+                        </span>
+                        <span className={`badge ${analytics.sla_breaches > 0 ? 'badge-danger' : 'badge-success'} tabular`}>
+                          SLA Breaches: {analytics.sla_breaches}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                        <BarChartSection
+                          title="Ticket Volume Over Time"
+                          entries={analytics.volume_over_time.map((v) => [v.date, v.count])}
+                        />
+                        <BarChartSection title="By Priority" entries={Object.entries(analytics.by_priority)} />
+                        <BarChartSection title="By Category" entries={Object.entries(analytics.by_category)} />
+                        <BarChartSection title="By Status" entries={Object.entries(analytics.by_status)} />
+                      </div>
+                    </>
+                  )
+                ) : (
+                  <div className="composer-hint">Loading analytics...</div>
+                )}
+              </div>
+
+              <div className="panel-box" style={{ padding: 0, overflow: 'hidden' }}>
+                <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+                  <div className="section-subhead" style={{ marginBottom: 0 }}>
+                    Knowledge Gaps &amp; Thumbs-Down Feedback ({gaps.length})
+                  </div>
+                </div>
+                {gaps.length === 0 ? (
+                  <div style={{ padding: 14 }} className="composer-hint">
+                    No unanswered topics or negative answer feedback recorded yet.
+                  </div>
+                ) : (
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Topic / Group</th>
+                        <th>Reason</th>
+                        <th>Count</th>
+                        <th>Comments</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {gaps.map((g) => (
+                        <tr key={g.gap_id}>
+                          <td>
+                            <strong>{g.topic}</strong>
+                            {g.sample_queries.length > 0 && (
+                              <div className="composer-hint">{g.sample_queries.slice(0, 2).join(' | ')}</div>
+                            )}
+                          </td>
+                          <td><span className="badge">{g.reason}</span></td>
+                          <td className="tabular">{g.count}</td>
+                          <td className="composer-hint">{g.comments.join('; ') || '—'}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => onCreateKbFromGap?.(g.topic)}
+                            >
+                              Create KB doc
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
 
               {issuedSecretOnce && (
                 <div className="alert alert-warning" role="status">

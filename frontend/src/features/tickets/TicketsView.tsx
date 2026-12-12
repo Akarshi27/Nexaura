@@ -4,10 +4,37 @@ import type {
   AssigneeOption,
   IssueCategory,
   Priority,
+  TicketAIAssistResponse,
   TicketModel,
   TicketStatus,
   UserPublic,
 } from '../../types/api';
+
+function formatSlaBadge(t: TicketModel): { label: string; overdue: boolean } | null {
+  if (t.status === 'Resolved' || t.status === 'Closed') {
+    return { label: 'SLA Met', overdue: false };
+  }
+  if (t.is_overdue) {
+    return { label: 'Overdue', overdue: true };
+  }
+  if (!t.resolution_due_at) return null;
+  const diffMs = new Date(t.resolution_due_at).getTime() - Date.now();
+  if (diffMs <= 0) {
+    return { label: 'Overdue', overdue: true };
+  }
+  const totalMins = Math.ceil(diffMs / 60000);
+  if (totalMins < 60) {
+    return { label: `${totalMins}m left`, overdue: false };
+  }
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hours < 24) {
+    return { label: mins ? `${hours}h ${mins}m left` : `${hours}h left`, overdue: false };
+  }
+  const days = Math.floor(hours / 24);
+  const remH = hours % 24;
+  return { label: remH ? `${days}d ${remH}h left` : `${days}d left`, overdue: false };
+}
 
 interface TicketsViewProps {
   user: UserPublic;
@@ -48,6 +75,9 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
   const [nextStatus, setNextStatus] = useState<string>('');
   const [nextAssignee, setNextAssignee] = useState<string>('');
   const [resolutionNotes, setResolutionNotes] = useState('');
+  const [aiAssist, setAiAssist] = useState<TicketAIAssistResponse | null>(null);
+  const [aiDraftReply, setAiDraftReply] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
 
   const isAdmin = user.role === 'admin' || user.role === 'super_admin';
   const isEngineer = user.role === 'support_engineer';
@@ -172,6 +202,40 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
       await loadTickets();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to take ticket.');
+    }
+  }
+
+  async function handleLoadAIAssist() {
+    if (!selected) return;
+    setError(null);
+    setAiLoading(true);
+    try {
+      const assist = await api.getTicketAIAssist(selected.ticket_id);
+      setAiAssist(assist);
+      setAiDraftReply(assist.suggested_reply);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to generate AI assist.');
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  async function handleSendAiDraftReply() {
+    if (!selected || !aiDraftReply.trim()) return;
+    setError(null);
+    setFeedback(null);
+    try {
+      const updated = await api.updateTicket(selected.ticket_id, {
+        note: aiDraftReply.trim(),
+        internal_note: false,
+      });
+      setSelected(updated);
+      setAiAssist(null);
+      setAiDraftReply('');
+      setFeedback(`Sent reply on ${updated.ticket_id}.`);
+      await loadTickets();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to send reply.');
     }
   }
 
@@ -348,26 +412,42 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {tickets.map((t) => (
-                      <tr
-                        key={t.ticket_id}
-                        onClick={() => setSelected(t)}
-                        style={{
-                          cursor: 'pointer',
-                          background: selected?.ticket_id === t.ticket_id ? 'var(--surface-blue)' : undefined,
-                        }}
-                      >
-                        <td className="tabular">{t.ticket_id}</td>
-                        <td>
-                          <strong>{t.title}</strong>
-                          <div className="composer-hint">{t.requester_name}</div>
-                        </td>
-                        <td>{t.category.replace('_', ' ')}</td>
-                        <td className="tabular">{t.priority}</td>
-                        <td><span className="badge">{t.status}</span></td>
-                        <td className="tabular composer-hint">{new Date(t.updated_at).toLocaleDateString()}</td>
-                      </tr>
-                    ))}
+                    {tickets.map((t) => {
+                      const sla = isStaff ? formatSlaBadge(t) : null;
+                      return (
+                        <tr
+                          key={t.ticket_id}
+                          onClick={() => {
+                            setSelected(t);
+                            setAiAssist(null);
+                            setAiDraftReply('');
+                          }}
+                          style={{
+                            cursor: 'pointer',
+                            background: selected?.ticket_id === t.ticket_id ? 'var(--surface-blue)' : undefined,
+                          }}
+                        >
+                          <td className="tabular">{t.ticket_id}</td>
+                          <td>
+                            <strong>{t.title}</strong>
+                            <div className="composer-hint">{t.requester_name}</div>
+                          </td>
+                          <td>{t.category.replace('_', ' ')}</td>
+                          <td className="tabular">{t.priority}</td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                              <span className="badge">{t.status}</span>
+                              {sla && (
+                                <span className={`badge ${sla.overdue ? 'badge-danger' : 'badge-blue'} tabular`}>
+                                  {sla.label}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="tabular composer-hint">{new Date(t.updated_at).toLocaleDateString()}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}
@@ -383,10 +463,21 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
                       <span className="badge badge-navy tabular">{selected.ticket_id}</span>
                       <span className="badge">{selected.status}</span>
                       <span className="badge tabular">{selected.priority}</span>
+                      {(() => {
+                        const sla = formatSlaBadge(selected);
+                        return sla ? (
+                          <span className={`badge ${sla.overdue ? 'badge-danger' : 'badge-blue'} tabular`}>
+                            SLA: {sla.label}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                     <h3 style={{ margin: '4px 0', color: 'var(--navy)' }}>{selected.title}</h3>
                     <div className="composer-hint">
                       Queue: {selected.assigned_queue} | Owner: {selected.assigned_to_name || 'Unassigned'}
+                      {selected.resolution_due_at
+                        ? ` | Resolution due: ${new Date(selected.resolution_due_at).toLocaleString()}`
+                        : ''}
                     </div>
                     {selected.priority_reason && (
                       <div className="composer-hint" style={{ marginTop: 4 }}>
@@ -461,6 +552,54 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
                       </div>
                     )}
                   </div>
+
+                  {canWorkSelected && (
+                    <div className="panel-box" style={{ background: 'var(--surface-soft)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <div className="section-subhead" style={{ marginBottom: 0 }}>AI Assist (Engineer Review)</div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void handleLoadAIAssist()}
+                          disabled={aiLoading}
+                        >
+                          {aiLoading ? 'Generating...' : 'Get AI Assist'}
+                        </button>
+                      </div>
+                      {aiAssist && (
+                        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div style={{ fontSize: 13 }}>
+                            <strong>Summary:</strong> {aiAssist.summary}
+                          </div>
+                          {aiAssist.sources.length > 0 && (
+                            <div className="composer-hint">
+                              Sources: {aiAssist.sources.map((s) => `${s.title || s.filename} (${s.score.toFixed(2)})`).join(', ')}
+                            </div>
+                          )}
+                          <label className="field-label" htmlFor="ai-draft-reply">
+                            Editable suggested reply (not sent automatically)
+                          </label>
+                          <textarea
+                            id="ai-draft-reply"
+                            className="textarea-input"
+                            rows={3}
+                            value={aiDraftReply}
+                            onChange={(e) => setAiDraftReply(e.target.value)}
+                          />
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={!aiDraftReply.trim()}
+                              onClick={() => void handleSendAiDraftReply()}
+                            >
+                              Send reply to employee
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <form onSubmit={handleUpdateSelected} style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
                     <div className="section-subhead">Update Ticket</div>

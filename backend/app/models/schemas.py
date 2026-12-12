@@ -212,6 +212,8 @@ class ConversationMessage(BaseModel):
     intent: Optional[str] = None
     priority_reason: Optional[str] = None
     offline_mode: bool = False
+    feedback_rating: Optional[str] = None  # up, down
+    feedback_comment: Optional[str] = None
     attachments: List[Dict[str, Any]] = Field(default_factory=list)
 
 
@@ -303,6 +305,12 @@ class TicketModel(BaseModel):
     resolution_notes: Optional[str] = None
     escalation_reason: Optional[str] = None
     history: List[TicketHistoryEntry] = Field(default_factory=list)
+    first_response_due_at: Optional[str] = None
+    resolution_due_at: Optional[str] = None
+    first_responded_at: Optional[str] = None
+    resolved_at: Optional[str] = None
+    is_overdue: bool = False
+    overdue_escalated: bool = False
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
 
@@ -338,3 +346,38 @@ class AuditEvent(BaseModel):
     outcome: str = "success"
     details: Dict[str, Any] = Field(default_factory=dict)
     timestamp: str = Field(default_factory=utc_now_iso)
+
+
+class NotificationModel(BaseModel):
+    notification_id: str
+    user_id: str
+    title: str
+    message: str
+    ticket_id: Optional[str] = None
+    category: str = "ticket"
+    read: bool = False
+    created_at: str = Field(default_factory=utc_now_iso)
+
+
+class FeedbackRequest(BaseModel):
+    rating: str = Field(..., pattern="^(up|down)$")
+    comment: Optional[str] = Field(default=None, max_length=1000)
+
+
+class KnowledgeGapEntry(BaseModel):
+    gap_id: str
+    group_key: str
+    topic: str
+    reason: str  # thumbs_down, no_approved_guidance
+    count: int = 1
+    sample_queries: List[str] = Field(default_factory=list)
+    comments: List[str] = Field(default_factory=list)
+    latest_at: str = Field(default_factory=utc_now_iso)
+
+
+class TicketAIAssistResponse(BaseModel):
+    ticket_id: str
+    summary: str
+    suggested_reply: str
+    sources: List[SourceReference] = Field(default_factory=list)
+    offline_mode: bool = False
