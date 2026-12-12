@@ -87,5 +87,6 @@ def ensure_indexes(db: Optional[Database] = None) -> None:
     target.approvals.create_index([("conversation_id", ASCENDING), ("status", ASCENDING)])
     target.documents.create_index([("document_id", ASCENDING)], unique=True)
     target.documents.create_index([("scope", ASCENDING), ("owner_user_id", ASCENDING), ("conversation_id", ASCENDING)])
+    target.deleted_seed_documents.create_index([("filename", ASCENDING)], unique=True)
     target.audit_events.create_index([("timestamp", DESCENDING)])
     target.audit_events.create_index([("actor_user_id", ASCENDING)])

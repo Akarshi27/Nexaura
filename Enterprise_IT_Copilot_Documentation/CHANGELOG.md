@@ -36,6 +36,15 @@
 
 ## Implementation entries
 
+### 2026-12-12 — Phase 3: 53-Document Northstar Knowledge Base & Smart Seeding
+- **Status:** Verified
+- **Summary:** Authored 53 detailed Markdown knowledge base documents (600–875 words each) under `Enterprise_IT_Copilot_Documentation/sample_knowledge_base/` covering Network (8), Hardware (11), Software (10), Identity & Access (8), Security (10), and Service Desk (6), each containing title, category, owner, version, symptoms with realistic user phrasings, clarifying questions, step-by-step resolution with expected results, escalation rules, priority guidance, and related documents. Upgraded `seed_sample_knowledge_base()` to parse category metadata dynamically from each file, detect edits via SHA-256 `content_hash` and re-index automatically, and persist admin deletions in `deleted_seed_documents` so deleted KB files never return after restart.
+- **Files added:** 49 new Markdown runbooks/policies under `Enterprise_IT_Copilot_Documentation/sample_knowledge_base/`
+- **Files modified:** `Enterprise_IT_Copilot_Documentation/sample_knowledge_base/VPN_Troubleshooting_Runbook.md`, `Device_and_Peripheral_Guide.md`, `Software_Installation_Policy.md`, `IT_Support_Quick_Guide.md`, `backend/app/core/database.py`, `backend/app/rag/store.py`, `backend/tests/test_rag_and_uploads.py`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** `ruff check app` (0 errors), `pytest -v` (`28 passed` in 76.14s), `npm test` (`7/7 passed`), `npm run build` (`0` errors).
+- **Decisions:** Stored SHA-256 `content_hash` on `db.documents` and a tombstone record in `deleted_seed_documents` (removed only if an admin explicitly re-uploads the file) to keep restarts idempotent without resurrecting deleted docs.
+- **Next:** Phase 4 — Multi-layer guardrails (prompt injection, secrets/PII redaction before storage/LLM/tickets, scope, output verification, cross-user authorization, and rate/length limits).
+
 ### 2026-12-12 — Phase 2: Hybrid Retrieval, Strict Grounding & GPT-Style Citations
 - **Status:** Verified
 - **Summary:** Implemented hybrid retrieval combining Gemini semantic embeddings (`gemini-embedding-2` via `x-goog-api-key`, with `local_deterministic` fallback) and pure-Python BM25 keyword search (`backend/app/rag/bm25.py`), merged with Reciprocal Rank Fusion (RRF), followed by LLM reranking of top-20 candidates down to top-5 and relevance thresholding (`RAG_MIN_RELEVANCE_SCORE`). Enforced access filtering (`shared` + owned `conversation` uploads) in both semantic and BM25 searches, derived embedding-specific ChromaDB collection names with automatic re-indexing when switching embeddings, removed `excerpt`/`section`/`page_number` from public `SourceReference` API responses and UI (showing deduplicated document title and relevance score only), and enforced strict no-hallucination responses when no approved guidance passes the threshold.

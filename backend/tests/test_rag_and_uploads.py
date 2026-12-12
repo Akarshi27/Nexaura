@@ -28,15 +28,65 @@ def _make_docx_bytes(heading: str, body: str) -> bytes:
 def test_shared_knowledge_seeded_and_searchable(client: TestClient, employee_alex_headers: dict) -> None:
     resp = client.get("/api/knowledge/shared", headers=employee_alex_headers)
     assert resp.status_code == 200
-    filenames = {d["filename"] for d in resp.json()}
+    docs = resp.json()
+    assert len(docs) >= 50
+    filenames = {d["filename"] for d in docs}
     assert "VPN_Troubleshooting_Runbook.md" in filenames
     assert "Software_Installation_Policy.md" in filenames
+    assert "Compromised_or_Hacked_Device_Runbook.md" in filenames
+    categories = {d["category"] for d in docs}
+    assert {"network", "hardware", "software", "identity_access", "security", "knowledge_general"}.issubset(categories)
 
     search = client.get("/api/knowledge/search", params={"q": "VPN remains on Connecting"}, headers=employee_alex_headers)
     assert search.status_code == 200
     results = search.json()
     assert len(results) > 0
     assert any(r["filename"] == "VPN_Troubleshooting_Runbook.md" and r["scope"] == "shared" for r in results)
+
+
+def test_seeding_content_hash_reindexes_and_deleted_doc_stays_deleted(
+    client: TestClient,
+    admin_headers: dict,
+    monkeypatch,
+) -> None:
+    import tempfile
+    from pathlib import Path
+    from app.core.database import get_db
+    from app.rag.store import seed_sample_knowledge_base
+
+    db = get_db()
+    # Second seed run on unchanged files should do 0 re-ingests
+    assert seed_sample_knowledge_base(db) == 0
+
+    # Delete a seeded document as admin -> must NOT return after restart/re-seed
+    docs = client.get("/api/knowledge/shared", headers=admin_headers).json()
+    target = next(d for d in docs if d["filename"] == "USB_and_Removable_Media_Safety_Policy.md")
+    del_resp = client.delete(f"/api/knowledge/shared/{target['document_id']}", headers=admin_headers)
+    assert del_resp.status_code == 200
+
+    assert seed_sample_knowledge_base(db) == 0
+    docs_after = client.get("/api/knowledge/shared", headers=admin_headers).json()
+    assert all(d["filename"] != "USB_and_Removable_Media_Safety_Policy.md" for d in docs_after)
+
+    # Test content-hash change detection with a temporary KB file
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_kb = Path(tmpdir)
+        md_file = tmp_kb / "Hash_Change_Test_Doc.md"
+        md_file.write_text("# Hash Change Doc\n**Category:** security\nInitial content alpha.", encoding="utf-8")
+        from app.core.config import Settings
+
+        monkeypatch.setattr(Settings, "sample_kb_path", property(lambda self: tmp_kb))
+        assert seed_sample_knowledge_base(db) == 1
+        rec1 = db.documents.find_one({"filename": "Hash_Change_Test_Doc.md"})
+        assert rec1 is not None and rec1["category"] == "security"
+        h1 = rec1["content_hash"]
+
+        # Modify content -> content_hash differs -> re-indexed automatically
+        md_file.write_text("# Hash Change Doc\n**Category:** network\nUpdated content beta.", encoding="utf-8")
+        assert seed_sample_knowledge_base(db) == 1
+        rec2 = db.documents.find_one({"filename": "Hash_Change_Test_Doc.md"})
+        assert rec2 is not None and rec2["content_hash"] != h1
+        assert rec2["category"] == "network"
 
 
 def test_upload_validation_rejects_unsupported_and_empty_files(client: TestClient, employee_alex_headers: dict) -> None:

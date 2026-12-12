@@ -1,5 +1,6 @@
 """ChromaDB vector store, hybrid retrieval (Gemini semantic + BM25 + RRF + LLM rerank), GridFS backup, and seeding."""
 
+import hashlib
 import re
 import uuid
 from dataclasses import dataclass
@@ -48,6 +49,39 @@ class RetrievedPassage:
     scope: DocumentScope
     text: str
     score: float
+
+
+def extract_document_category(content: bytes, default: str = "knowledge_general") -> str:
+    """Parse category from Markdown metadata header (e.g. '**Category:** network' or 'category: security')."""
+    try:
+        text = content.decode("utf-8", errors="ignore")
+    except Exception:
+        return default
+    alias_map = {
+        "network": "network",
+        "hardware": "hardware",
+        "software": "software",
+        "identity": "identity_access",
+        "identity_access": "identity_access",
+        "identity & access": "identity_access",
+        "identity and access": "identity_access",
+        "security": "security",
+        "service_desk": "knowledge_general",
+        "service desk": "knowledge_general",
+        "knowledge_general": "knowledge_general",
+        "general": "knowledge_general",
+    }
+    for line in text.splitlines()[:25]:
+        m = re.search(r"(?:\*\*)?category(?:\*\*)?\s*:\s*\**\s*([A-Za-z0-9_ &/-]+)", line, re.IGNORECASE)
+        if m:
+            raw = m.group(1).split("|")[0].strip().lower()
+            if raw in alias_map:
+                return alias_map[raw]
+    return default
+
+
+def compute_content_hash(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
 
 
 def extract_document_title(filename: str, content: Optional[bytes] = None) -> str:
@@ -259,10 +293,16 @@ def ingest_document(
         if settings.enable_gridfs_backup
         else None
     )
-    doc_payload = {**record.model_dump(), "storage_path": str(stored_path)}
+    doc_payload = {
+        **record.model_dump(),
+        "storage_path": str(stored_path),
+        "content_hash": compute_content_hash(content),
+    }
     if gridfs_file_id:
         doc_payload["gridfs_file_id"] = gridfs_file_id
     target_db.documents.insert_one(doc_payload)
+    if scope == DocumentScope.SHARED:
+        target_db.deleted_seed_documents.delete_one({"filename": safe_name})
 
     record_audit_event(
         "rag.upload",
@@ -297,6 +337,18 @@ def delete_shared_document(document_id: str, actor_user_id: str, db: Optional[Da
             path.unlink()
     delete_document_from_gridfs(target_db, doc.get("gridfs_file_id"))
     target_db.documents.delete_one({"document_id": document_id})
+    if doc.get("filename"):
+        target_db.deleted_seed_documents.update_one(
+            {"filename": doc["filename"]},
+            {
+                "$set": {
+                    "filename": doc["filename"],
+                    "deleted_at": utc_now_iso(),
+                    "deleted_by": actor_user_id,
+                }
+            },
+            upsert=True,
+        )
     record_audit_event(
         "rag.delete_shared",
         actor_user_id=actor_user_id,
@@ -647,18 +699,17 @@ def reconcile_chroma_from_storage(db: Optional[Database] = None) -> int:
 
 
 def seed_sample_knowledge_base(db: Optional[Database] = None) -> int:
-    """Ingest synthetic demo knowledge base documents into shared scope idempotently."""
+    """Ingest synthetic demo knowledge base documents into shared scope, tracking hashes and admin deletions."""
     target_db = db if db is not None else get_db()
     settings = get_settings()
     kb_dir = settings.sample_kb_path
     if not kb_dir.exists():
         return 0
 
-    category_map = {
-        "VPN_Troubleshooting_Runbook.md": "network",
-        "Device_and_Peripheral_Guide.md": "hardware",
-        "Software_Installation_Policy.md": "software",
-        "IT_Support_Quick_Guide.md": "knowledge_general",
+    deleted_filenames = {
+        d["filename"]
+        for d in target_db.deleted_seed_documents.find({}, {"filename": 1})
+        if d.get("filename")
     }
 
     collection = get_chroma_collection()
@@ -666,39 +717,73 @@ def seed_sample_knowledge_base(db: Optional[Database] = None) -> int:
     for file_path in sorted(kb_dir.glob("*.md")):
         if file_path.name.lower() == "readme.md":
             continue
+        if file_path.name in deleted_filenames:
+            continue
+
+        content = file_path.read_bytes()
+        file_hash = compute_content_hash(content)
+        file_category = extract_document_category(content, default="knowledge_general")
+        file_title = extract_document_title(file_path.name, content)
+
         existing = target_db.documents.find_one(
             {"filename": file_path.name, "scope": DocumentScope.SHARED.value}
         )
         if existing:
             doc_id = existing["document_id"]
             storage_path = Path(existing.get("storage_path", "")) if existing.get("storage_path") else None
-            content = file_path.read_bytes()
-            if storage_path and not storage_path.exists():
+            content_changed = existing.get("content_hash") != file_hash
+
+            if storage_path and (not storage_path.exists() or content_changed):
                 storage_path.parent.mkdir(parents=True, exist_ok=True)
                 storage_path.write_bytes(content)
-            if not _chroma_has_document(collection, doc_id):
+
+            if content_changed or not _chroma_has_document(collection, doc_id):
                 chunks = extract_and_chunk(file_path.name, content)
-                doc_title = existing.get("title") or extract_document_title(file_path.name, content)
+                if content_changed:
+                    try:
+                        collection.delete(where={"document_id": doc_id})
+                    except Exception:
+                        pass
+                    new_gridfs_id = (
+                        _save_to_gridfs(target_db, doc_id, file_path.name, content, "text/markdown")
+                        if settings.enable_gridfs_backup
+                        else existing.get("gridfs_file_id")
+                    )
+                    if existing.get("gridfs_file_id") and new_gridfs_id != existing.get("gridfs_file_id"):
+                        delete_document_from_gridfs(target_db, existing.get("gridfs_file_id"))
+                    update_fields: dict = {
+                        "title": file_title,
+                        "category": file_category,
+                        "size_bytes": len(content),
+                        "chunk_count": len(chunks),
+                        "content_hash": file_hash,
+                    }
+                    if new_gridfs_id:
+                        update_fields["gridfs_file_id"] = new_gridfs_id
+                    target_db.documents.update_one({"document_id": doc_id}, {"$set": update_fields})
+
                 _index_chunks_to_chroma(
                     collection=collection,
                     doc_id=doc_id,
-                    title=doc_title,
+                    title=file_title,
                     filename=file_path.name,
                     scope=DocumentScope.SHARED,
                     owner_user_id=existing.get("owner_user_id", "usr-adm-sam"),
                     conversation_id=None,
-                    category=existing.get("category", category_map.get(file_path.name, "general")),
+                    category=file_category,
                     chunks=chunks,
                 )
                 seeded += 1
             continue
+
         ingest_document(
             filename=file_path.name,
-            content=file_path.read_bytes(),
+            content=content,
             content_type="text/markdown",
             scope=DocumentScope.SHARED,
             owner_user_id="usr-adm-sam",
-            category=category_map.get(file_path.name, "general"),
+            category=file_category,
+            title=file_title,
             db=target_db,
         )
         seeded += 1
