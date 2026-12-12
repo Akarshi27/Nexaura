@@ -36,6 +36,12 @@
 
 ## Implementation entries
 
+### 2026-12-13 — Rate-Limit-Aware Gemini Text-Out Model Fallback Chain
+- **Status:** Verified
+- **Summary:** Added automatic cooldown tracking and rate-limit/timeout/404 rotation across verified Gemini text-out models (`gemini-3.8-flash` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite` -> `gemini-3.7-flash` -> `gemini-3.6-flash` -> `gemini-4-hydrogen` -> `gemini-3-flash-preview` -> `gemini-3.5-flash` -> `gemini-2.5-flash-lite`, configurable via `GEMINI_FALLBACK_MODELS`) in `backend/app/agents/llm.py` and `backend/app/rag/vision.py`. Exposed `llm_active_model` in `/api/admin/system-status`.
+- **Files modified:** `backend/app/agents/llm.py`, `backend/app/api/admin.py`, `backend/app/core/config.py`, `backend/app/rag/vision.py`, `backend/tests/test_orchestration_and_eval.py`, `render.yaml`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** `ruff check app` (`All checks passed!`), `pytest -v` (`43 passed` in 159.48s), plus live Gemini smoke test confirming `gemini-3.8-flash` rate-limit rotated cleanly to `gemini-3.5-flash-lite` (`fb=False`).
+
 ### 2026-12-13 — Temporary-Password ID Invite Flow & Fast Greeting / LLM Triage Fix
 - **Status:** Verified
 - **Summary:**

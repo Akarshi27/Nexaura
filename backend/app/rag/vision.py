@@ -5,6 +5,7 @@ from typing import Tuple
 
 import httpx
 
+from app.agents.llm import llm_adapter
 from app.core.config import get_settings
 from app.core.logging import get_logger, redact_text
 from app.security.guardrails import detect_prompt_injection, sanitize_and_detect_secrets
@@ -66,19 +67,30 @@ def extract_error_text_from_screenshot(
     raw_text = ""
 
     if provider == "gemini" and api_key:
-        try:
-            raw_text = _call_gemini_vision(
-                image_bytes=image_bytes,
-                mime_type=mime_type,
-                api_key=api_key,
-                model=model,
-                timeout=settings.llm_timeout_seconds,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Gemini vision extraction failed; using filename fallback.",
-                extra={"extra_data": {"error": redact_text(str(exc))}},
-            )
+        for candidate in llm_adapter.get_gemini_candidates(model):
+            try:
+                raw_text = _call_gemini_vision(
+                    image_bytes=image_bytes,
+                    mime_type=mime_type,
+                    api_key=api_key,
+                    model=candidate,
+                    timeout=settings.llm_timeout_seconds,
+                )
+                if raw_text:
+                    llm_adapter._record_success(candidate)
+                    break
+            except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
+                llm_adapter.mark_gemini_model_cooldown(candidate, exc)
+                logger.warning(
+                    "Gemini vision model unavailable/rate-limited; trying fallback model.",
+                    extra={"extra_data": {"model": candidate, "error": redact_text(str(exc))}},
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Gemini vision extraction failed; using fallback.",
+                    extra={"extra_data": {"model": candidate, "error": redact_text(str(exc))}},
+                )
+                break
 
     if not raw_text:
         raw_text = f"Screenshot uploaded ({filename})."

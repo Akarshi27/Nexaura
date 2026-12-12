@@ -25,25 +25,59 @@ def set_force_llm_failure(enabled: bool) -> None:
 
 
 class LLMAdapter:
-    """Bounded, timeout-protected LLM client with clean fallback and error tracking."""
+    """Bounded, timeout-protected LLM client with rate-aware model fallback and error tracking."""
 
     def __init__(self) -> None:
         self.last_error: Optional[str] = None
         self.last_error_at: Optional[str] = None
         self.last_success_at: Optional[str] = None
+        self.last_model_used: Optional[str] = None
+        self._model_cooldowns: dict[str, float] = {}
 
     def clear_error(self) -> None:
         self.last_error = None
         self.last_error_at = None
+        self._model_cooldowns.clear()
 
     def _record_error(self, message: str) -> None:
         self.last_error = redact_text(message)[:400]
         self.last_error_at = datetime.now(timezone.utc).isoformat()
 
-    def _record_success(self) -> None:
+    def _record_success(self, model_name: Optional[str] = None) -> None:
         self.last_success_at = datetime.now(timezone.utc).isoformat()
+        if model_name:
+            self.last_model_used = model_name
         self.last_error = None
         self.last_error_at = None
+
+    def get_gemini_candidates(self, primary_model: str) -> list[str]:
+        """Return Gemini text-out models ordered by health/cooldown, keeping primary first when healthy."""
+        settings = get_settings()
+        ordered = [primary_model] + [m for m in settings.gemini_fallback_model_list if m != primary_model]
+        now = time.monotonic()
+        healthy = [m for m in ordered if self._model_cooldowns.get(m, 0.0) <= now]
+        cooling = sorted(
+            [m for m in ordered if self._model_cooldowns.get(m, 0.0) > now],
+            key=lambda m: self._model_cooldowns.get(m, 0.0),
+        )
+        return healthy if healthy else cooling
+
+    def mark_gemini_model_cooldown(self, model_name: str, exc: Exception) -> None:
+        """Place a failing/rate-limited Gemini model on temporary cooldown so traffic routes to healthy models."""
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        body_lower = str(getattr(getattr(exc, "response", None), "text", "") or exc).lower()
+        if status_code == 404:
+            ttl = 3600.0
+        elif status_code == 429:
+            if "limit: 0" in body_lower or "perday" in body_lower or "daily" in body_lower or "rpd" in body_lower:
+                ttl = 900.0
+            else:
+                ttl = 65.0
+        elif isinstance(exc, httpx.TimeoutException) or status_code in {500, 502, 503, 504}:
+            ttl = 45.0
+        else:
+            ttl = 30.0
+        self._model_cooldowns[model_name] = time.monotonic() + ttl
 
     def generate_text_with_meta(
         self,
@@ -64,8 +98,76 @@ class LLMAdapter:
         if provider == "deterministic" or not api_key:
             return None, True
 
+        if provider == "gemini":
+            candidates = self.get_gemini_candidates(model)
+            last_exc: Optional[Exception] = None
+            for idx, candidate in enumerate(candidates):
+                attempts = 1 if len(candidates) > 1 else (settings.llm_max_retries + 1)
+                for attempt in range(attempts):
+                    try:
+                        text = self._call_gemini(
+                            base_url=base_url,
+                            api_key=api_key,
+                            model=candidate,
+                            system_prompt=system_prompt,
+                            user_prompt=user_prompt,
+                            temperature=temperature,
+                            timeout=settings.llm_timeout_seconds,
+                            response_mime_type=response_mime_type,
+                        )
+                        self._record_success(candidate)
+                        return text, False
+                    except httpx.HTTPStatusError as exc:
+                        last_exc = exc
+                        status_code = exc.response.status_code
+                        if status_code in {401, 403}:
+                            err_msg = redact_text(str(exc))
+                            logger.warning(
+                                "Gemini authentication failed; skipping model fallbacks.",
+                                extra={"extra_data": {"model": candidate, "status_code": status_code, "error": err_msg}},
+                            )
+                            self._record_error(f"gemini/{candidate}: {err_msg}")
+                            return None, True
+                        self.mark_gemini_model_cooldown(candidate, exc)
+                        logger.warning(
+                            "Gemini text model unavailable or rate-limited; rotating to next model.",
+                            extra={
+                                "extra_data": {
+                                    "model": candidate,
+                                    "status_code": status_code,
+                                    "remaining_candidates": len(candidates) - idx - 1,
+                                }
+                            },
+                        )
+                        break
+                    except httpx.TimeoutException as exc:
+                        last_exc = exc
+                        self.mark_gemini_model_cooldown(candidate, exc)
+                        logger.warning(
+                            "Gemini text model timed out; rotating to next model.",
+                            extra={
+                                "extra_data": {
+                                    "model": candidate,
+                                    "remaining_candidates": len(candidates) - idx - 1,
+                                }
+                            },
+                        )
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        err_msg = redact_text(str(exc))
+                        logger.warning(
+                            "Gemini request error; retrying/falling back.",
+                            extra={"extra_data": {"model": candidate, "attempt": attempt + 1, "error": err_msg}},
+                        )
+                        if attempt + 1 < attempts:
+                            time.sleep(0.3)
+
+            self._record_error(f"gemini/{candidates[-1] if candidates else model}: {last_exc or 'All models exhausted'}")
+            return None, True
+
         attempts = settings.llm_max_retries + 1
-        last_exc: Optional[Exception] = None
+        last_exc = None
         for attempt in range(attempts):
             try:
                 if provider in {"groq", "grok", "openai"}:
@@ -78,42 +180,7 @@ class LLMAdapter:
                         temperature=temperature,
                         timeout=settings.llm_timeout_seconds,
                     )
-                    self._record_success()
-                    return text, False
-                if provider == "gemini":
-                    try:
-                        text = self._call_gemini(
-                            base_url=base_url,
-                            api_key=api_key,
-                            model=model,
-                            system_prompt=system_prompt,
-                            user_prompt=user_prompt,
-                            temperature=temperature,
-                            timeout=settings.llm_timeout_seconds,
-                            response_mime_type=response_mime_type,
-                        )
-                    except (httpx.TimeoutException, httpx.HTTPStatusError) as primary_exc:
-                        status_code = getattr(getattr(primary_exc, "response", None), "status_code", None)
-                        if model != "gemini-3.5-flash-lite" and (
-                            isinstance(primary_exc, httpx.TimeoutException) or status_code in {404, 429, 503}
-                        ):
-                            logger.warning(
-                                "Primary Gemini model unavailable/slow; retrying with gemini-3.5-flash-lite.",
-                                extra={"extra_data": {"primary_model": model, "status_code": status_code}},
-                            )
-                            text = self._call_gemini(
-                                base_url=base_url,
-                                api_key=api_key,
-                                model="gemini-3.5-flash-lite",
-                                system_prompt=system_prompt,
-                                user_prompt=user_prompt,
-                                temperature=temperature,
-                                timeout=min(settings.llm_timeout_seconds, 15),
-                                response_mime_type=response_mime_type,
-                            )
-                        else:
-                            raise
-                    self._record_success()
+                    self._record_success(model)
                     return text, False
             except Exception as exc:
                 last_exc = exc

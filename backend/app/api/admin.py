@@ -211,6 +211,7 @@ async def get_system_status(
         "mongodb_connected": check_mongo_health(),
         "llm_provider": provider,
         "llm_model": model,
+        "llm_active_model": llm_adapter.last_model_used or model,
         "llm_configured": bool(api_key) and provider != "deterministic",
         "llm_last_error": llm_adapter.last_error,
         "llm_last_error_at": llm_adapter.last_error_at,

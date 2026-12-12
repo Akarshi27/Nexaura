@@ -455,3 +455,66 @@ def test_security_incident_containment_gemini_headers_and_no_invented_entities(
     finally:
         set_force_llm_failure(False)
         get_settings.cache_clear()
+
+
+def test_gemini_rate_limit_rotates_through_text_out_models(monkeypatch) -> None:
+    import httpx
+    from app.agents.llm import llm_adapter
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaFakeKeyRateLimitTest1234567")
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    get_settings.cache_clear()
+    llm_adapter.clear_error()
+
+    called_models: list[str] = []
+
+    class FakeRateLimitClient:
+        def __init__(self, timeout=30):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            model_name = url.split("/models/")[1].split(":generateContent")[0]
+            called_models.append(model_name)
+            req = httpx.Request("POST", url)
+            if model_name == "gemini-3.8-flash":
+                resp_429 = httpx.Response(429, request=req, text='{"error":{"code":429,"message":"Rate limit exceeded"}}')
+                raise httpx.HTTPStatusError("429 Too Many Requests", request=req, response=resp_429)
+            if model_name == "gemini-3.5-flash-lite":
+                resp_429 = httpx.Response(429, request=req, text='{"error":{"code":429,"message":"Rate limit exceeded"}}')
+                raise httpx.HTTPStatusError("429 Too Many Requests", request=req, response=resp_429)
+
+            class OkResp:
+                def raise_for_status(self):
+                    return None
+
+                def json(self):
+                    return {"candidates": [{"content": {"parts": [{"text": "Hello from fallback!"}]}}]}
+
+            return OkResp()
+
+    monkeypatch.setattr(httpx, "Client", FakeRateLimitClient)
+    try:
+        # 1. First request hits 429 on 3.8-flash & 3.5-flash-lite -> succeeds cleanly on 3.1-flash-lite
+        out, fb = llm_adapter.generate_text_with_meta(system_prompt="sys", user_prompt="hello")
+        assert out == "Hello from fallback!"
+        assert fb is False
+        assert llm_adapter.last_model_used == "gemini-3.1-flash-lite"
+        assert called_models == ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+
+        # 2. Second request skips the cooling-down 429 models and goes straight to healthy 3.1-flash-lite
+        called_models.clear()
+        out2, fb2 = llm_adapter.generate_text_with_meta(system_prompt="sys", user_prompt="next question")
+        assert out2 == "Hello from fallback!"
+        assert fb2 is False
+        assert called_models == ["gemini-3.1-flash-lite"]
+    finally:
+        llm_adapter.clear_error()
+        get_settings.cache_clear()

@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_base_url: str = ""
     gemini_model: str = "gemini-3.8-flash"
+    gemini_fallback_models: str = (
+        "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.7-flash,"
+        "gemini-3.6-flash,gemini-4-hydrogen,gemini-3-flash-preview,"
+        "gemini-3.5-flash,gemini-2.5-flash-lite"
+    )
     gemini_embedding_model: str = "gemini-embedding-2"
     llm_timeout_seconds: int = Field(default=30, ge=1, le=120)
     llm_max_retries: int = Field(default=1, ge=0, le=3)
@@ -133,6 +138,17 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> List[str]:
         return [origin.strip().rstrip("/") for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def gemini_fallback_model_list(self) -> List[str]:
+        seen = set()
+        out: List[str] = []
+        for item in self.gemini_fallback_models.split(","):
+            m = item.strip()
+            if m and m not in seen:
+                seen.add(m)
+                out.append(m)
+        return out
 
     def validate_production_settings(self) -> None:
         """Fail fast if unsafe placeholder or local-only defaults are used in production."""
