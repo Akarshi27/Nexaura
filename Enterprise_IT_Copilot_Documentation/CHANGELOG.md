@@ -36,6 +36,12 @@
 
 ## Implementation entries
 
+### 2026-12-13 — Direct Employee Self-Signup With Pre-Existing Unused EMP-###### IDs
+- **Status:** Verified
+- **Summary:** Updated `POST /api/auth/signup` (`backend/app/api/auth.py`) so employees with a pre-existing, unique 6-digit company ID (`EMP-\d{6}`) can sign up directly without an administrator having to pre-issue that `EMP-` ID beforehand. Once registered, the `EMP-######` ID is recorded hashed (`status = active`, `issued_by = self_signup`) in `id_numbers` so it cannot be registered a second time and is still enforced on every login. Privileged roles (`SUP-`, `ADM-`, `SA-` + 6 digits) continue to require an unused admin/super-admin-issued ID record. Updated placeholder copy in `frontend/src/features/auth/LoginView.tsx`, `README.md`, and `backend/tests/test_auth_rbac.py`.
+- **Files modified:** `README.md`, `backend/app/api/auth.py`, `backend/tests/test_auth_rbac.py`, `frontend/src/features/auth/LoginView.tsx`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** `ruff check app` (`All checks passed!`), `pytest -v` (`44 passed` in 167.27s), `npm test` (`9 passed` across 2 files), `npm run build` (`tsc -b && vite build` 0 errors).
+
 ### 2026-12-13 — Strict No-Access Device Escalation, Hardware Safety Emergencies & Temporary-Password Removal
 - **Status:** Verified
 - **Summary:**

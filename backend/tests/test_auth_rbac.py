@@ -183,17 +183,53 @@ def test_signup_requires_unused_id_reissue_backfill_and_demo_pin_reveal(
     client: TestClient,
     admin_headers: dict,
 ) -> None:
-    # Signup with invalid/non-existent ID rejected
+    # Unissued privileged ID (SUP-/ADM-/SA-) or malformed ID rejected on self-signup
     no_id = client.post(
         "/api/auth/signup",
         json={
             "full_name": "Priya Nair",
             "email": "priya.nair@northstar.example",
             "password": "StrongPass!2026",
-            "id_number": "EMP-999999",
+            "id_number": "ADM-999999",
         },
     )
     assert no_id.status_code == 403
+
+    bad_fmt = client.post(
+        "/api/auth/signup",
+        json={
+            "full_name": "Yash Varshney",
+            "email": "yash@example.com",
+            "password": "StrongPass!2026",
+            "id_number": "EMP-12",
+        },
+    )
+    assert bad_fmt.status_code == 403
+
+    # Any employee with a pre-existing unused EMP-<6 digits> ID can sign up directly without admin invite
+    self_emp = client.post(
+        "/api/auth/signup",
+        json={
+            "full_name": "Yash Varshney",
+            "email": "yash@example.com",
+            "password": "StrongPass!2026",
+            "id_number": "EMP-123456",
+        },
+    )
+    assert self_emp.status_code == 200
+    assert self_emp.json()["user"]["role"] == "employee"
+
+    # Reusing that EMP-123456 ID for a second employee fails (unique per person, registered only once)
+    dup_emp = client.post(
+        "/api/auth/signup",
+        json={
+            "full_name": "Clone User",
+            "email": "clone@example.com",
+            "password": "StrongPass!2026",
+            "id_number": "EMP-123456",
+        },
+    )
+    assert dup_emp.status_code == 403
 
     # Admin issues an unused SUP-<6 digits> ID bound to Priya's email (no temporary password)
     issued = client.post(

@@ -5,6 +5,7 @@ from typing import List
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
+from pymongo.errors import DuplicateKeyError
 
 from app.auth.id_numbers import (
     ROLE_PREFIX_MAP,
@@ -90,53 +91,81 @@ async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
         raise AppError(
             403,
             "INVALID_ID_NUMBER",
-            "A valid, unused ID number (SA-/ADM-/SUP-/EMP- plus 6 digits) issued by an administrator is required to sign up.",
+            "Enter a valid ID number (EMP-, SUP-, ADM-, or SA- followed by 6 digits).",
         )
 
     id_hash = hash_id_number(id_norm)
     id_doc = db.id_numbers.find_one({"id_hash": id_hash})
-    if not id_doc or id_doc.get("status") != "unused":
-        record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "invalid_or_used_id"})
-        raise AppError(
-            403,
-            "INVALID_ID_NUMBER",
-            "A valid, unused ID number issued by an administrator is required to sign up.",
-        )
-
-    bound_email = (id_doc.get("assigned_email") or "").strip().lower()
-    if not bound_email or bound_email != email_normalized:
-        record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "id_bound_to_other_user"})
-        raise AppError(403, "INVALID_ID_NUMBER", "This is not your ID number.")
-
-    assigned_role = Role(id_doc["role"])
-    if not is_valid_id_number_format(id_norm, assigned_role):
-        raise AppError(403, "INVALID_ID_NUMBER", "This is not your ID number.")
-
     now = utc_now_iso()
-    user_id = f"usr-{ROLE_PREFIX_MAP[assigned_role].lower()}-{uuid.uuid4().hex[:8]}"
 
-    # Atomically claim the unused ID number so it can never be registered twice
-    claim_res = db.id_numbers.update_one(
-        {"record_id": id_doc["record_id"], "status": "unused"},
-        {
-            "$set": {
-                "status": "active",
-                "assigned_user_id": user_id,
-                "assigned_email": email_normalized,
-                "used_at": now,
+    if id_doc is not None:
+        if id_doc.get("status") != "unused":
+            record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "id_already_used_or_revoked"})
+            raise AppError(
+                403,
+                "INVALID_ID_NUMBER",
+                "This ID number has already been registered or revoked.",
+            )
+
+        bound_email = (id_doc.get("assigned_email") or "").strip().lower()
+        if bound_email and bound_email != email_normalized:
+            record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "id_bound_to_other_user"})
+            raise AppError(403, "INVALID_ID_NUMBER", "This is not your ID number.")
+
+        assigned_role = Role(id_doc["role"])
+        if not is_valid_id_number_format(id_norm, assigned_role):
+            raise AppError(403, "INVALID_ID_NUMBER", "This is not your ID number.")
+
+        user_id = f"usr-{ROLE_PREFIX_MAP[assigned_role].lower()}-{uuid.uuid4().hex[:8]}"
+        claim_res = db.id_numbers.update_one(
+            {"record_id": id_doc["record_id"], "status": "unused"},
+            {
+                "$set": {
+                    "status": "active",
+                    "assigned_user_id": user_id,
+                    "assigned_email": email_normalized,
+                    "used_at": now,
+                }
             },
-            "$unset": {"temp_password_hash": ""},
-        },
-    )
-    if claim_res.modified_count != 1:
-        raise AppError(
-            403,
-            "INVALID_ID_NUMBER",
-            "A valid, unused ID number issued by an administrator is required to sign up.",
         )
+        if claim_res.modified_count != 1:
+            raise AppError(403, "INVALID_ID_NUMBER", "This ID number has already been registered.")
+        assigned_queues = list(id_doc.get("assigned_queues") or [])
+        id_hint = id_doc.get("id_hint") or make_id_hint(id_norm)
+        record_id = id_doc["record_id"]
+    else:
+        # Employees may sign up directly with their pre-existing unused EMP-###### company ID
+        if not is_valid_id_number_format(id_norm, Role.EMPLOYEE):
+            record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "unissued_privileged_id"})
+            raise AppError(
+                403,
+                "INVALID_ID_NUMBER",
+                "An unused ID number issued by an administrator is required for support engineer or admin registration.",
+            )
 
-    assigned_queues = list(id_doc.get("assigned_queues") or [])
-    id_hint = id_doc.get("id_hint") or make_id_hint(id_norm)
+        assigned_role = Role.EMPLOYEE
+        assigned_queues = []
+        id_hint = make_id_hint(id_norm)
+        user_id = f"usr-emp-{uuid.uuid4().hex[:8]}"
+        record_id = f"IDN-SELF-{uuid.uuid4().hex[:8].upper()}"
+        try:
+            db.id_numbers.insert_one(
+                {
+                    "record_id": record_id,
+                    "id_hash": id_hash,
+                    "id_hint": id_hint,
+                    "role": assigned_role.value,
+                    "status": "active",
+                    "assigned_user_id": user_id,
+                    "assigned_email": email_normalized,
+                    "assigned_queues": [],
+                    "issued_by": "self_signup",
+                    "created_at": now,
+                    "used_at": now,
+                }
+            )
+        except DuplicateKeyError as exc:
+            raise AppError(403, "INVALID_ID_NUMBER", "This ID number has already been registered.") from exc
     user_doc = {
         "user_id": user_id,
         "email": email_normalized,
@@ -171,7 +200,7 @@ async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
         resource_type="user",
         resource_id=user.user_id,
         outcome="success",
-        details={"record_id": id_doc["record_id"]},
+        details={"record_id": record_id},
     )
     return TokenResponse(access_token=token, user=user)
 

@@ -69,7 +69,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
         return;
       }
       if (!idNumber.trim()) {
-        setError('Enter your admin-issued ID number (e.g. EMP-123456).');
+        setError('Enter your company ID number (e.g. EMP-123456).');
         return;
       }
       setLoading(true);
@@ -229,7 +229,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
               id="login-id-number"
               type="text"
               className="text-input auth-glass-input tabular"
-              placeholder={mode === 'signup' ? 'Admin-issued ID (e.g. EMP-123456)' : 'Your personal ID number (e.g. EMP-123456)'}
+              placeholder={mode === 'signup' ? 'Your company ID (e.g. EMP-123456)' : 'Your personal ID number (e.g. EMP-123456)'}
               value={idNumber}
               onChange={(e) => setIdNumber(e.target.value.toUpperCase())}
               autoComplete="off"
