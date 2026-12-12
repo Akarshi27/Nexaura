@@ -46,11 +46,9 @@ export interface DemoAccountHint {
 
 export interface SourceReference {
   document_id: string;
+  title?: string;
   filename: string;
-  section?: string | null;
-  page_number?: number | null;
   scope: 'shared' | 'conversation';
-  excerpt: string;
   score: number;
 }
 
@@ -157,6 +155,7 @@ export interface ConversationDetail extends ConversationSummary {
 
 export interface DocumentRecord {
   document_id: string;
+  title?: string;
   filename: string;
   content_type: string;
   size_bytes: number;

@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from app.models.schemas import DiagnosticResult, SourceReference
+from app.models.schemas import DiagnosticResult
 from app.tools.registry import execute_readonly_tool, get_allowed_tools_for_domain
 
 
@@ -37,14 +37,16 @@ def _extract_printer_id(text: str) -> Optional[str]:
     return match.group(1).lower() if match else None
 
 
-def _extract_hostname(text: str, sources: Optional[List[SourceReference]] = None) -> Optional[str]:
+def _extract_hostname(text: str, passages: Optional[List[Any]] = None) -> Optional[str]:
     match = re.search(r"\b([a-z0-9-]+\.northstar\.example)\b", text, re.IGNORECASE)
     if match:
         return match.group(1).lower()
-    if sources:
-        for src in sources:
-            if src.scope.value == "conversation":
-                src_match = re.search(r"\b([a-z0-9-]+\.northstar\.example)\b", src.excerpt, re.IGNORECASE)
+    if passages:
+        for p in passages:
+            scope_val = p.scope.value if hasattr(p, "scope") and hasattr(p.scope, "value") else (p.get("scope") if isinstance(p, dict) else getattr(p, "scope", ""))
+            body = p.text if hasattr(p, "text") else (p.get("text", "") if isinstance(p, dict) else getattr(p, "excerpt", ""))
+            if scope_val == "conversation" and body:
+                src_match = re.search(r"\b([a-z0-9-]+\.northstar\.example)\b", body, re.IGNORECASE)
                 if src_match:
                     return src_match.group(1).lower()
     return None
@@ -98,7 +100,7 @@ class NetworkSpecialistAgent:
         "using only your scoped simulated network tools. Never ask for passwords or MFA codes."
     )
 
-    def run(self, user_message: str, sources: List[SourceReference], context_text: str = "", **_: Any) -> SpecialistFinding:
+    def run(self, user_message: str, sources: List[Any], context_text: str = "", **_: Any) -> SpecialistFinding:
         allowed = set(get_allowed_tools_for_domain(self.domain))
         combined = f"{context_text}\n{user_message}".strip()
         device_id = _extract_device_id(combined)
@@ -219,7 +221,7 @@ class HardwareSpecialistAgent:
         "microphone, and printer issues using only scoped simulated hardware checks."
     )
 
-    def run(self, user_message: str, sources: List[SourceReference], context_text: str = "", **_: Any) -> SpecialistFinding:
+    def run(self, user_message: str, sources: List[Any], context_text: str = "", **_: Any) -> SpecialistFinding:
         allowed = set(get_allowed_tools_for_domain(self.domain))
         combined = f"{context_text}\n{user_message}".strip()
         lower = combined.lower()
@@ -355,7 +357,7 @@ class SoftwareSpecialistAgent:
         "application health and logs, and propose safe simulated restarts or cache clears with explicit approval."
     )
 
-    def run(self, user_message: str, sources: List[SourceReference], context_text: str = "", **_: Any) -> SpecialistFinding:
+    def run(self, user_message: str, sources: List[Any], context_text: str = "", **_: Any) -> SpecialistFinding:
         allowed = set(get_allowed_tools_for_domain(self.domain))
         combined = f"{context_text}\n{user_message}".strip()
         device_id = _extract_device_id(combined)
@@ -455,7 +457,7 @@ class IdentitySpecialistAgent:
     def run(
         self,
         user_message: str,
-        sources: List[SourceReference],
+        sources: List[Any],
         user_email: str = "alex.rivera@northstar.example",
         user_role: str = "employee",
         context_text: str = "",

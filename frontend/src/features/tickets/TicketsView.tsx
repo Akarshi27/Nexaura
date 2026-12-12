@@ -349,11 +349,16 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
 
                   {selected.source_references.length > 0 && (
                     <div>
-                      <div className="section-subhead">Cited Sources</div>
+                      <div className="section-subhead">Sources</div>
                       <div className="evidence-list">
                         {selected.source_references.map((s, i) => (
-                          <div key={`${s.document_id}-${i}`} className="evidence-row">
-                            <strong>{s.filename}</strong> ({s.section || 'General'})
+                          <div
+                            key={`${s.document_id}-${i}`}
+                            className="evidence-row"
+                            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}
+                          >
+                            <strong>{s.title || s.filename}</strong>
+                            <span className="badge tabular">{s.score.toFixed(2)}</span>
                           </div>
                         ))}
                       </div>

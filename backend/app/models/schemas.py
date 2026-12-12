@@ -105,11 +105,9 @@ class RoleUpdateRequest(BaseModel):
 
 class SourceReference(BaseModel):
     document_id: str
+    title: str = ""
     filename: str
-    section: Optional[str] = None
-    page_number: Optional[int] = None
     scope: DocumentScope
-    excerpt: str
     score: float = 0.0
 
 
@@ -221,6 +219,7 @@ class ConversationDetail(ConversationSummary):
 
 class DocumentRecord(BaseModel):
     document_id: str
+    title: str = ""
     filename: str
     content_type: str
     size_bytes: int

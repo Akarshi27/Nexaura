@@ -36,7 +36,15 @@ const demoConversation: ConversationDetail = {
       content: 'My VPN is stuck on Connecting.',
       created_at: '2026-12-09T10:00:00Z',
       activity_trace: [],
-      sources: [],
+      sources: [
+        {
+          document_id: 'DOC-1',
+          title: 'VPN Troubleshooting Runbook',
+          filename: 'VPN_Troubleshooting_Runbook.md',
+          scope: 'shared',
+          score: 0.91,
+        },
+      ],
       diagnostics: [],
     },
     {
@@ -46,7 +54,15 @@ const demoConversation: ConversationDetail = {
       created_at: '2026-12-09T10:01:00Z',
       selected_specialist: 'Network Specialist Agent',
       activity_trace: [],
-      sources: [],
+      sources: [
+        {
+          document_id: 'DOC-1',
+          title: 'VPN Troubleshooting Runbook',
+          filename: 'VPN_Troubleshooting_Runbook.md',
+          scope: 'shared',
+          score: 0.91,
+        },
+      ],
       diagnostics: [],
     },
   ],
@@ -98,6 +114,8 @@ describe('NEXAURA UI components', () => {
     expect(screen.getByLabelText(/NEXAURA Assistant profile/i)).toBeTruthy();
     expect(screen.getByText(/My VPN is stuck on Connecting./i)).toBeTruthy();
     expect(screen.getByText(/Checking reset vpn client profile/i)).toBeTruthy();
+    expect(screen.getByText(/VPN Troubleshooting Runbook/i)).toBeTruthy();
+    expect(screen.getByText('0.91')).toBeTruthy();
     expect(screen.queryByText(/\*\*/)).toBeNull();
 
     // Open full-chat context overlay and close via top <- Hide details button

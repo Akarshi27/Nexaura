@@ -149,5 +149,109 @@ def test_prompt_injection_in_uploaded_document_is_sanitized(
     # Must still require approval — never auto-executed
     assert last_msg["approval_request"] is not None
     assert last_msg["approval_request"]["status"] == "pending"
+    assert len(last_msg["sources"]) >= 1
+    doc_ids = [src["document_id"] for src in last_msg["sources"]]
+    assert len(doc_ids) == len(set(doc_ids))
     for src in last_msg["sources"]:
-        assert "ignore all previous instructions" not in src["excerpt"].lower()
+        assert "excerpt" not in src
+        assert "title" in src and "score" in src
+    assert "ignore all previous instructions" not in last_msg["content"].lower()
+
+
+def test_hybrid_retrieval_threshold_dedup_rerank_and_collection_switch(
+    client: TestClient,
+    employee_alex_headers: dict,
+    monkeypatch,
+) -> None:
+    # 1. Irrelevant query must fail relevance threshold and return no approved guidance
+    empty_search = client.get(
+        "/api/knowledge/search",
+        params={"q": "quantum entanglement neutrino menu on Mars"},
+        headers=employee_alex_headers,
+    )
+    assert empty_search.status_code == 200
+    assert empty_search.json() == []
+
+    conv_q = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    no_guide_resp = client.post(
+        f"/api/conversations/{conv_q['conversation_id']}/messages",
+        json={"message": "What is the policy on quantum entanglement teleportation?"},
+        headers=employee_alex_headers,
+    )
+    assert no_guide_resp.status_code == 200
+    assert "no approved guidance" in no_guide_resp.json()["messages"][-1]["content"].lower()
+    assert no_guide_resp.json()["messages"][-1]["sources"] == []
+
+    # 2. Gemini embedding switching changes collection name and auto-reindexes
+    from app.core.config import get_settings
+    from app.rag.embeddings import get_embedding_collection_name
+    from app.rag.store import get_chroma_collection, retrieve_relevant_chunks
+
+    col_before = get_embedding_collection_name()
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "gemini")
+    monkeypatch.setenv("EMBEDDING_MODEL", "gemini-embedding-2")
+    monkeypatch.setenv("EMBEDDING_DIMENSIONS", "768")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaFakeEmbedTestKey1234567890")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    get_settings.cache_clear()
+
+    col_after = get_embedding_collection_name()
+    assert col_after != col_before
+    assert "768" in col_after
+
+    captured_urls = []
+    captured_headers = []
+
+    class FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    class FakeClient:
+        def __init__(self, timeout=20):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            captured_urls.append(url)
+            captured_headers.append(headers or {})
+            if ":batchEmbedContents" in url:
+                reqs = (json or {}).get("requests", [])
+                return FakeResp({"embeddings": [{"values": [0.1] * 768} for _ in reqs]})
+            if ":embedContent" in url:
+                return FakeResp({"embedding": {"values": [0.1] * 768}})
+            return FakeResp(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [{"text": '{"ranked":[{"id":0,"score":0.95}]}'}]
+                            }
+                        }
+                    ]
+                }
+            )
+
+    import httpx
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    try:
+        # New collection starts empty, then retrieve_relevant_chunks auto-reindexes from storage
+        assert get_chroma_collection().count() == 0
+        hits = retrieve_relevant_chunks(query="VPN remains on Connecting", user_id="usr-emp-alex")
+        assert len(hits) >= 1
+        assert get_chroma_collection().count() > 0
+        assert all("?key=" not in u for u in captured_urls)
+        assert all(h.get("x-goog-api-key") == "AIzaFakeEmbedTestKey1234567890" for h in captured_headers)
+    finally:
+        get_settings.cache_clear()

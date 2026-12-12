@@ -50,9 +50,13 @@ services:
       - key: UPLOAD_STORAGE_DIR
         value: ./backend/data/uploads
       - key: EMBEDDING_PROVIDER
-        value: local_deterministic
+        value: gemini
       - key: EMBEDDING_MODEL
         value: gemini-embedding-2
+      - key: EMBEDDING_DIMENSIONS
+        value: "768"
+      - key: RAG_MIN_RELEVANCE_SCORE
+        value: "0.22"
       - key: RAG_CHUNK_SIZE
         value: "700"
       - key: RAG_CHUNK_OVERLAP

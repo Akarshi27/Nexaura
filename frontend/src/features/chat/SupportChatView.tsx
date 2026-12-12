@@ -437,19 +437,11 @@ export function SupportChatView({
 }
 
 function SourceCard({ source }: { source: SourceReference }) {
-  const location = source.page_number ? `Page ${source.page_number}` : source.section || 'Section';
+  const displayTitle = source.title || source.filename;
   return (
-    <div className="evidence-row">
-      <div className="evidence-head">
-        <strong>{source.filename}</strong>
-        <span className={source.scope === 'conversation' ? 'badge badge-blue' : 'badge'}>
-          {source.scope === 'conversation' ? 'Private Upload' : 'Shared Knowledge'}
-        </span>
-      </div>
-      <div className="composer-hint" style={{ marginBottom: 4 }}>
-        {location} | Match score <span className="tabular">{source.score.toFixed(2)}</span>
-      </div>
-      <div>{source.excerpt}</div>
+    <div className="evidence-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+      <strong>{displayTitle}</strong>
+      <span className="badge tabular">{source.score.toFixed(2)}</span>
     </div>
   );
 }

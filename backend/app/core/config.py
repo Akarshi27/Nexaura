@@ -64,9 +64,12 @@ class Settings(BaseSettings):
     upload_storage_dir: str = "./backend/data/uploads"
     embedding_provider: str = "local_deterministic"
     embedding_model: str = "gemini-embedding-2"
+    embedding_dimensions: int = Field(default=768, ge=128, le=3072)
     rag_chunk_size: int = Field(default=700, ge=150, le=4000)
     rag_chunk_overlap: int = Field(default=120, ge=0, le=1000)
     rag_top_k: int = Field(default=5, ge=1, le=20)
+    rag_candidate_k: int = Field(default=20, ge=5, le=50)
+    rag_min_relevance_score: float = Field(default=0.22, ge=0.0, le=1.0)
     max_upload_size_mb: int = Field(default=10, ge=1, le=50)
     allowed_upload_extensions: str = ".pdf,.docx,.txt,.md"
 
@@ -131,6 +134,27 @@ class Settings(BaseSettings):
     @property
     def sample_kb_path(self) -> Path:
         return (ROOT_DIR / "Enterprise_IT_Copilot_Documentation" / "sample_knowledge_base").resolve()
+
+    def resolve_embedding_config(self) -> tuple[str, str, int, str]:
+        """Return (provider, model, dimensions, api_key) for embeddings."""
+        provider = self.embedding_provider.lower().strip()
+        if provider == "auto":
+            if self.gemini_api_key or (self.llm_api_key and self.llm_api_key.startswith("AIza")):
+                provider = "gemini"
+            else:
+                provider = "local_deterministic"
+
+        if provider == "gemini":
+            key = self.gemini_api_key or self.llm_api_key
+            model = self.embedding_model or self.gemini_embedding_model or "gemini-embedding-2"
+            if key:
+                return ("gemini", model, self.embedding_dimensions, key)
+            return ("local_deterministic", "deterministic-384", 384, "")
+
+        if provider == "sentence_transformers":
+            return ("sentence_transformers", self.embedding_model, 384, "")
+
+        return ("local_deterministic", "deterministic-384", 384, "")
 
     def resolve_llm_config(self) -> tuple[str, str, str, str]:
         """Return (provider, api_key, model, base_url)."""
