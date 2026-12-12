@@ -1,7 +1,7 @@
 """Simulated Software Specialist diagnostic and action tools."""
 
 from app.models.schemas import DiagnosticResult, ToolClassification, utc_now_iso
-from app.tools.base import SIM_STATE, make_request_id
+from app.tools.base import SIM_STATE, is_known_simulated_device, make_request_id
 
 APPROVED_CATALOGUE = {
     "northstar vpn": {"approved": True, "latest_version": "4.8.2"},
@@ -44,6 +44,21 @@ def check_software_catalogue_approval(app_name: str) -> DiagnosticResult:
 
 def check_application_status(app_name: str = "Northstar VPN", device_id: str = "laptop-042") -> DiagnosticResult:
     """Simulated read-only check of application process and launch status."""
+    if not is_known_simulated_device(device_id):
+        return DiagnosticResult(
+            request_id=make_request_id("SIM-SW"),
+            tool_name="check_application_status",
+            domain="software",
+            classification=ToolClassification.READ_ONLY,
+            simulated=True,
+            status="inconclusive",
+            summary=(
+                f"NEXAURA does not have live agent access to inspect '{device_id}' directly. "
+                f"Process state for '{app_name}' is unavailable and requires human IT engineer review."
+            ),
+            details={"app_name": app_name, "device_id": device_id, "device_access": False, "simulated": True},
+            timestamp=utc_now_iso(),
+        )
     key = f"{device_id}:{app_name}".lower()
     if key in SIM_STATE.restarted_apps or key in SIM_STATE.cleared_caches:
         return DiagnosticResult(
@@ -84,6 +99,20 @@ def check_application_status(app_name: str = "Northstar VPN", device_id: str = "
 
 def check_application_logs(app_name: str = "Northstar VPN", device_id: str = "laptop-042") -> DiagnosticResult:
     """Simulated read-only application diagnostic log inspection."""
+    if not is_known_simulated_device(device_id):
+        return DiagnosticResult(
+            request_id=make_request_id("SIM-SW"),
+            tool_name="check_application_logs",
+            domain="software",
+            classification=ToolClassification.READ_ONLY,
+            simulated=True,
+            status="inconclusive",
+            summary=(
+                f"NEXAURA does not have live agent access to inspect logs on '{device_id}' directly."
+            ),
+            details={"app_name": app_name, "device_id": device_id, "device_access": False, "simulated": True},
+            timestamp=utc_now_iso(),
+        )
     return DiagnosticResult(
         request_id=make_request_id("SIM-SW"),
         tool_name="check_application_logs",

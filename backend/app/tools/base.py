@@ -37,6 +37,23 @@ class SimulatedEnvironmentState:
 
 SIM_STATE = SimulatedEnvironmentState()
 
+KNOWN_SIM_DEVICE_IDS = {"laptop-042"}
+KNOWN_SIM_PRINTER_IDS = {"printer-3f-west"}
+SIM_TEST_TAGS = ("fault", "battery", "blocked", "camera-fail", "corrupt", "gw-down", "fail")
+
+
+def is_known_simulated_device(device_id: str) -> bool:
+    """Only registered demo/test devices have simulated telemetry; real devices return unavailable."""
+    key = (device_id or "").lower().strip()
+    if key in KNOWN_SIM_DEVICE_IDS:
+        return True
+    return any(tag in key for tag in SIM_TEST_TAGS)
+
+
+def is_known_simulated_printer(printer_id: str) -> bool:
+    key = (printer_id or "").lower().strip()
+    return key in KNOWN_SIM_PRINTER_IDS or "offline" in key
+
 
 def make_request_id(prefix: str = "SIM") -> str:
     return f"{prefix}-{uuid.uuid4().hex[:10].upper()}"

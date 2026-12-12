@@ -518,3 +518,57 @@ def test_gemini_rate_limit_rotates_through_text_out_models(monkeypatch) -> None:
     finally:
         llm_adapter.clear_error()
         get_settings.cache_clear()
+
+
+def test_hardware_fire_emergency_and_no_fake_checks_on_unknown_device(
+    client: TestClient,
+    employee_alex_headers: dict,
+    admin_headers: dict,
+) -> None:
+    # 1. Hardware fire emergency escalates immediately to P1 human ticket with safety steps & zero fake device telemetry
+    conv_fire = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    cid_fire = conv_fire["conversation_id"]
+    r_fire = client.post(
+        f"/api/conversations/{cid_fire}/messages",
+        json={"message": "oh shit my laptop is on fire"},
+        headers=employee_alex_headers,
+    )
+    assert r_fire.status_code == 200
+    fire = r_fire.json()
+    assert fire["category"] == "hardware"
+    assert fire["urgency"] == "P1"
+    assert fire["workflow_status"] == "escalated"
+    assert fire["ticket_id"] is not None
+    fire_msg = fire["messages"][-1]
+    assert fire_msg["diagnostics"] == []
+    assert "unplug" in fire_msg["content"].lower()
+    assert fire["ticket_id"].lower() in fire_msg["content"].lower()
+
+    # Follow-up device ID in the same thread must preserve P1 and never claim laptop-09 is healthy
+    r_follow = client.post(
+        f"/api/conversations/{cid_fire}/messages",
+        json={"message": "laptop-09"},
+        headers=employee_alex_headers,
+    )
+    assert r_follow.status_code == 200
+    follow = r_follow.json()
+    assert follow["urgency"] == "P1"
+    assert follow["workflow_status"] == "escalated"
+    assert "healthy" not in follow["messages"][-1]["content"].lower()
+
+    # 2. Unknown real device (laptop-09) in a normal battery issue MUST NOT claim passed/healthy; must escalate to human
+    conv_unknown_dev = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    r_dev = client.post(
+        f"/api/conversations/{conv_unknown_dev['conversation_id']}/messages",
+        json={"message": "My battery is draining fast on laptop-09"},
+        headers=employee_alex_headers,
+    )
+    assert r_dev.status_code == 200
+    dev_data = r_dev.json()
+    assert dev_data["workflow_status"] == "escalated"
+    assert dev_data["ticket_id"] is not None
+    dev_msg = dev_data["messages"][-1]
+    assert all(d["status"] != "passed" for d in dev_msg["diagnostics"])
+    assert any(d["status"] == "inconclusive" for d in dev_msg["diagnostics"])
+    assert "89%" not in dev_msg["content"]
+    assert "does not have direct remote access" in dev_msg["content"].lower() or "does not have live agent access" in dev_msg["content"].lower() or "escalat" in dev_msg["content"].lower()

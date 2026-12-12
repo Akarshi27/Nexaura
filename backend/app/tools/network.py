@@ -1,7 +1,7 @@
 """Simulated Network Specialist diagnostic and action tools."""
 
 from app.models.schemas import DiagnosticResult, ToolClassification, utc_now_iso
-from app.tools.base import SIM_STATE, make_request_id
+from app.tools.base import SIM_STATE, is_known_simulated_device, make_request_id
 
 
 def check_internet_connectivity(network_profile: str = "corporate-wlan") -> DiagnosticResult:
@@ -63,6 +63,21 @@ def check_vpn_gateway_reachability(
     device_id: str = "laptop-042",
 ) -> DiagnosticResult:
     """Simulated read-only VPN gateway reachability and client tunnel health check."""
+    if not is_known_simulated_device(device_id):
+        return DiagnosticResult(
+            request_id=make_request_id("SIM-NET"),
+            tool_name="check_vpn_gateway_reachability",
+            domain="network",
+            classification=ToolClassification.READ_ONLY,
+            simulated=True,
+            status="inconclusive",
+            summary=(
+                f"NEXAURA does not have live agent access to inspect '{device_id}' directly. "
+                "Local VPN tunnel telemetry is unavailable and requires human Network Operations review."
+            ),
+            details={"gateway": gateway, "device_id": device_id, "device_access": False, "simulated": True},
+            timestamp=utc_now_iso(),
+        )
     key = f"{device_id}:{gateway}".lower()
     if "down" in gateway.lower() or "gw-down" in device_id.lower() or "reset_vpn_client_profile:fail" in SIM_STATE.forced_failures:
         return DiagnosticResult(

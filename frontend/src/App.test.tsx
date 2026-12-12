@@ -97,8 +97,7 @@ describe('NEXAURA UI components', () => {
     expect(screen.getByText(/Create your account/i)).toBeTruthy();
     expect(screen.getByText(/8\+ chars/i)).toBeTruthy();
     expect(screen.getByLabelText(/ID number/i)).toBeTruthy();
-    expect(screen.getByLabelText(/Issued temporary password/i)).toBeTruthy();
-    expect(screen.getByLabelText(/New permanent password/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/Issued temporary password/i)).toBeNull();
     expect(screen.getByText(/Already have an account\?/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Sign in/i }));

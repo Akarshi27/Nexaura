@@ -14,10 +14,8 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
   const [mode, setMode] = useState<'signup' | 'signin'>('signup');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
-  const [temporaryPassword, setTemporaryPassword] = useState('');
   const [password, setPassword] = useState('');
   const [idNumber, setIdNumber] = useState('');
-  const [showTempPassword, setShowTempPassword] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -50,7 +48,6 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
   function switchMode(nextMode: 'signup' | 'signin') {
     setMode(nextMode);
     setError(null);
-    setShowTempPassword(false);
     setShowPassword(false);
   }
 
@@ -67,21 +64,17 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
         setError('Enter a valid email address (for example, name@company.com).');
         return;
       }
+      if (!passwordValid) {
+        setError('Password does not meet all security constraints below.');
+        return;
+      }
       if (!idNumber.trim()) {
         setError('Enter your admin-issued ID number (e.g. EMP-123456).');
         return;
       }
-      if (!temporaryPassword) {
-        setError('Enter the temporary password issued with your ID.');
-        return;
-      }
-      if (!passwordValid) {
-        setError('New password does not meet all security constraints below.');
-        return;
-      }
       setLoading(true);
       try {
-        const res = await api.signup(fullName.trim(), email.trim(), temporaryPassword, password, idNumber.trim());
+        const res = await api.signup(fullName.trim(), email.trim(), password, idNumber.trim());
         onLoginSuccess(res);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Unable to create account.');
@@ -193,59 +186,15 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
           </div>
 
           <div className="field-group">
-            <label className="field-label" htmlFor="login-id-number">
-              ID number
-            </label>
-            <input
-              id="login-id-number"
-              type="text"
-              className="text-input auth-glass-input tabular"
-              placeholder={mode === 'signup' ? 'Admin-issued ID (e.g. EMP-123456)' : 'Your personal ID number (e.g. EMP-123456)'}
-              value={idNumber}
-              onChange={(e) => setIdNumber(e.target.value.toUpperCase())}
-              autoComplete="off"
-              required
-            />
-          </div>
-
-          {mode === 'signup' && (
-            <div className="field-group">
-              <label className="field-label" htmlFor="signup-temp-password">
-                Issued temporary password
-              </label>
-              <div className="password-input-wrap">
-                <input
-                  id="signup-temp-password"
-                  type={showTempPassword ? 'text' : 'password'}
-                  className="text-input auth-glass-input"
-                  placeholder="Enter admin-issued temporary password"
-                  value={temporaryPassword}
-                  onChange={(e) => setTemporaryPassword(e.target.value)}
-                  autoComplete="off"
-                  required
-                />
-                <button
-                  type="button"
-                  className="eye-toggle-btn"
-                  onClick={() => setShowTempPassword((v) => !v)}
-                  aria-label={showTempPassword ? 'Hide temporary password' : 'Show temporary password'}
-                >
-                  {showTempPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="field-group">
             <label className="field-label" htmlFor="login-password">
-              {mode === 'signup' ? 'New permanent password' : 'Password'}
+              Password
             </label>
             <div className="password-input-wrap">
               <input
                 id="login-password"
                 type={showPassword ? 'text' : 'password'}
                 className="text-input auth-glass-input"
-                placeholder={mode === 'signup' ? 'Choose a new strong password' : 'Enter password'}
+                placeholder={mode === 'signup' ? 'Create a strong password' : 'Enter password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
@@ -271,6 +220,22 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
               <span className={`auth-constraint ${passwordChecks.special ? 'ok' : ''}`}>Special char</span>
             </div>
           )}
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="login-id-number">
+              ID number
+            </label>
+            <input
+              id="login-id-number"
+              type="text"
+              className="text-input auth-glass-input tabular"
+              placeholder={mode === 'signup' ? 'Admin-issued ID (e.g. EMP-123456)' : 'Your personal ID number (e.g. EMP-123456)'}
+              value={idNumber}
+              onChange={(e) => setIdNumber(e.target.value.toUpperCase())}
+              autoComplete="off"
+              required
+            />
+          </div>
 
           <button type="submit" className="btn btn-navy auth-submit-btn" disabled={loading}>
             {loading

@@ -93,6 +93,40 @@ def _extract_resource_name(text: str) -> Optional[str]:
     return None
 
 
+HARDWARE_SAFETY_OR_PHYSICAL_RE = re.compile(
+    r"(?i)\b(on\s+fire|catch(?:ing)?\s+fire|caught\s+fire|\bfire\b|smoke|smoking|sparks?|sparking|"
+    r"burning\s+(?:smell|odor|plastic|battery)|melted|melting|swollen\s+battery|bulging\s+battery|"
+    r"explod(?:e|ing|ed)|electric\s+shock|electrocuted|burnt|liquid\s+spill|"
+    r"spilled\s+(?:water|coffee|tea|drink|liquid)|water\s+damage|wet\s+laptop|"
+    r"cracked\s+screen|shattered\s+screen|broken\s+(?:hinge|chassis|keyboard|port|screen)|dropped\s+(?:my\s+)?laptop)\b"
+)
+
+
+def _device_access_unavailable_finding(
+    *,
+    domain: str,
+    specialist_name: str,
+    target_id: str,
+    diags: List[DiagnosticResult],
+) -> SpecialistFinding:
+    reason = f"NEXAURA does not have live agent access to inspect '{target_id}' directly."
+    return SpecialistFinding(
+        domain=domain,
+        specialist_name=specialist_name,
+        summary=(
+            f"NEXAURA does not have direct remote access to inspect '{target_id}', so no live device tests could be run. "
+            "Escalating this issue to a human IT engineer for direct inspection."
+        ),
+        steps=[
+            f"Do not rely on remote checks for '{target_id}' because NEXAURA lacks live agent access.",
+            "Track the escalated support ticket so an IT engineer can inspect the device directly.",
+        ],
+        diagnostics=diags,
+        needs_escalation=True,
+        escalation_reason=reason,
+    )
+
+
 class NetworkSpecialistAgent:
     domain = "network"
     specialist_name = "Network Specialist Agent"
@@ -154,6 +188,14 @@ class NetworkSpecialistAgent:
 
         dns_ok = diags[1].status == "passed"
         gw_diag = diags[2]
+
+        if gw_diag.status == "inconclusive":
+            return _device_access_unavailable_finding(
+                domain=self.domain,
+                specialist_name=self.specialist_name,
+                target_id=device_id,
+                diags=diags,
+            )
 
         if not dns_ok:
             summary = (
@@ -226,6 +268,24 @@ class HardwareSpecialistAgent:
         allowed = set(get_allowed_tools_for_domain(self.domain))
         combined = f"{context_text}\n{user_message}".strip()
         lower = combined.lower()
+        if HARDWARE_SAFETY_OR_PHYSICAL_RE.search(combined):
+            return SpecialistFinding(
+                domain=self.domain,
+                specialist_name=self.specialist_name,
+                summary=(
+                    "Physical hardware hazard or physical damage cannot be diagnosed remotely. "
+                    "Unplug the device immediately if safe, keep it powered off, and escalate to human IT support right away."
+                ),
+                steps=[
+                    "Unplug power/charger immediately if safe and do not turn the device on.",
+                    "If there is fire, smoke, sparks, or a burning smell, move away and alert building/fire safety immediately.",
+                    "Wait for an End User Computing engineer to inspect or replace the hardware.",
+                ],
+                diagnostics=[],
+                needs_escalation=True,
+                escalation_reason="Physical hardware hazard or damage requires immediate human inspection.",
+            )
+
         device_id = _extract_device_id(combined)
         diags: List[DiagnosticResult] = []
 
@@ -244,6 +304,13 @@ class HardwareSpecialistAgent:
             if "check_printer_queue_status" in allowed:
                 diags.append(execute_readonly_tool(self.domain, "check_printer_queue_status", printer_id=printer_id))
             p_diag = diags[0]
+            if p_diag.status == "inconclusive":
+                return _device_access_unavailable_finding(
+                    domain=self.domain,
+                    specialist_name=self.specialist_name,
+                    target_id=printer_id,
+                    diags=diags,
+                )
             if p_diag.details.get("online") and p_diag.details.get("stalled_jobs", 0) > 0:
                 fallback = (
                     f"Simulated printer check shows '{printer_id}' is online, but 1 stalled print job is blocking the queue. "
@@ -299,6 +366,13 @@ class HardwareSpecialistAgent:
             if "check_camera_mic_permissions" in allowed:
                 diags.append(execute_readonly_tool(self.domain, "check_camera_mic_permissions", device_id=device_id, application=app_name))
             perm_diag = diags[-1]
+            if any(d.status == "inconclusive" for d in diags):
+                return _device_access_unavailable_finding(
+                    domain=self.domain,
+                    specialist_name=self.specialist_name,
+                    target_id=device_id,
+                    diags=diags,
+                )
             fallback = (
                 f"Simulated device telemetry on '{device_id}' checked hardware and '{app_name}' permissions: {perm_diag.summary} "
                 "Check the physical camera shutter and OS privacy toggle for the affected app, or escalate if blocked by policy."
@@ -332,6 +406,14 @@ class HardwareSpecialistAgent:
             diags.append(execute_readonly_tool(self.domain, "check_device_health", device_id=device_id))
         if "check_battery_power_status" in allowed:
             diags.append(execute_readonly_tool(self.domain, "check_battery_power_status", device_id=device_id))
+
+        if any(d.status == "inconclusive" for d in diags):
+            return _device_access_unavailable_finding(
+                domain=self.domain,
+                specialist_name=self.specialist_name,
+                target_id=device_id,
+                diags=diags,
+            )
 
         failed = [d for d in diags if d.status != "passed"]
         fallback = (
@@ -413,6 +495,13 @@ class SoftwareSpecialistAgent:
             diags.append(execute_readonly_tool(self.domain, "check_application_logs", app_name=app_name, device_id=device_id))
 
         app_diag = diags[1]
+        if app_diag.status == "inconclusive":
+            return _device_access_unavailable_finding(
+                domain=self.domain,
+                specialist_name=self.specialist_name,
+                target_id=device_id,
+                diags=diags,
+            )
         if app_diag.status == "passed":
             return SpecialistFinding(
                 domain=self.domain,

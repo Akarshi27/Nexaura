@@ -94,22 +94,10 @@ export const api = {
     });
   },
 
-  signup(
-    fullName: string,
-    email: string,
-    temporaryPassword: string,
-    password: string,
-    idNumber: string,
-  ): Promise<TokenResponse> {
+  signup(fullName: string, email: string, password: string, idNumber: string): Promise<TokenResponse> {
     return request<TokenResponse>('/api/auth/signup', {
       method: 'POST',
-      body: JSON.stringify({
-        full_name: fullName,
-        email,
-        temporary_password: temporaryPassword,
-        password,
-        id_number: idNumber,
-      }),
+      body: JSON.stringify({ full_name: fullName, email, password, id_number: idNumber }),
     });
   },
 
@@ -321,7 +309,6 @@ export const api = {
     role: Role;
     assigned_email: string;
     assigned_queues?: string[];
-    temporary_password?: string;
   }): Promise<IdNumberIssuedResponse> {
     return request<IdNumberIssuedResponse>('/api/admin/id-numbers', {
       method: 'POST',

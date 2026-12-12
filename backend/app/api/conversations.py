@@ -263,6 +263,8 @@ async def send_message(
         has_attachments=has_attachments,
         context_text=context_text,
         screenshot_context=screenshot_context,
+        prior_urgency=conv.get("urgency"),
+        prior_category=conv.get("category"),
         sensitive_detected=had_secrets,
     )
 

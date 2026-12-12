@@ -65,7 +65,7 @@ No passwords or personal ID numbers are stored in source code or documentation.
 
 - **Startup Super Admin (`SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, `SUPER_ADMIN_ID`):** If no `super_admin` exists in MongoDB on startup and all three env vars are valid (normal strong password + `SA-` followed by 6 digits), NEXAURA provisions the initial Super Admin automatically without promoting any existing user or overwriting any existing Super Admin.
 - **Local development**: Set `DEMO_EMP_ALEX_PASSWORD`, `DEMO_EMP_MAYA_PASSWORD`, `DEMO_ENG_JORDAN_PASSWORD`, `DEMO_ADM_SAM_PASSWORD`, `DEMO_SA_PASSWORD` along with matching `DEMO_*_ID` values (`EMP-`, `SUP-`, `ADM-`, `SA-` + 6 digits) and optional `DEV_DEMO_REVEAL_PIN` in `.env` before starting the backend with `APP_ENV=development` and `SEED_DEMO_USERS=true`.
-- **Production (`APP_ENV=production`)**: Demo login hints, credential reveal endpoints, and hardcoded demo seeding are automatically disabled (`404`). Provision users by issuing role-prefixed personal 6-digit ID numbers (`EMP-######`, `SUP-######`, `ADM-######`, `SA-######`) and a temporary password bound to each new user's email from **Administration & Audit Log** (Super Admin / Admin), then letting them complete registration once via **Sign Up** to set their permanent password.
+- **Production (`APP_ENV=production`)**: Demo login hints, credential reveal endpoints, and hardcoded demo seeding are automatically disabled (`404`). Provision users by issuing role-prefixed personal 6-digit ID numbers (`EMP-######`, `SUP-######`, `ADM-######`, `SA-######`) bound to each new user's email from **Administration & Audit Log** (Super Admin / Admin) and letting them register once via **Sign Up**.
 
 ## API Endpoints Summary
 

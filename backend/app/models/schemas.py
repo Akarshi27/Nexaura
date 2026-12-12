@@ -94,7 +94,6 @@ class SignupRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=100)
     email: str = Field(..., min_length=5, max_length=200)
     password: str = Field(..., min_length=8, max_length=128)
-    temporary_password: str = Field(..., min_length=4, max_length=128)
     id_number: str = Field(..., min_length=4, max_length=32)
     department: str = Field(default="General", min_length=2, max_length=100)
 
@@ -114,7 +113,6 @@ class IdNumberIssueRequest(BaseModel):
     role: Role
     assigned_email: str = Field(..., min_length=5, max_length=200)
     assigned_queues: List[str] = Field(default_factory=list)
-    temporary_password: Optional[str] = Field(default=None, max_length=128)
 
 
 class IdNumberSummary(BaseModel):
@@ -131,7 +129,6 @@ class IdNumberSummary(BaseModel):
 
 class IdNumberIssuedResponse(IdNumberSummary):
     plaintext_id_number: str
-    temporary_password: Optional[str] = None
 
 
 class SourceReference(BaseModel):
