@@ -155,6 +155,7 @@ async def create_id_number(
         actor=current_admin,
         assigned_email=email_norm,
         assigned_queues=payload.assigned_queues,
+        temporary_password=payload.temporary_password,
         status="unused",
         db=db,
     )

@@ -443,7 +443,7 @@ def test_security_incident_containment_gemini_headers_and_no_invented_entities(
         conv_err = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
         err_turn = client.post(
             f"/api/conversations/{conv_err['conversation_id']}/messages",
-            json={"message": "hello"},
+            json={"message": "My VPN stays on Connecting for vpn.northstar.example"},
             headers=employee_alex_headers,
         ).json()
         assert err_turn["messages"][-1]["offline_mode"] is True

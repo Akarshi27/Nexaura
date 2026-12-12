@@ -112,6 +112,15 @@ async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
     if not is_valid_id_number_format(id_norm, assigned_role):
         raise AppError(403, "INVALID_ID_NUMBER", "This is not your ID number.")
 
+    temp_hash = id_doc.get("temp_password_hash") or ""
+    if not temp_hash or not verify_password(payload.temporary_password, temp_hash):
+        record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "invalid_temporary_password"})
+        raise AppError(
+            403,
+            "INVALID_TEMP_PASSWORD",
+            "The temporary password does not match your issued ID.",
+        )
+
     now = utc_now_iso()
     user_id = f"usr-{ROLE_PREFIX_MAP[assigned_role].lower()}-{uuid.uuid4().hex[:8]}"
 
@@ -124,7 +133,8 @@ async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
                 "assigned_user_id": user_id,
                 "assigned_email": email_normalized,
                 "used_at": now,
-            }
+            },
+            "$unset": {"temp_password_hash": ""},
         },
     )
     if claim_res.modified_count != 1:

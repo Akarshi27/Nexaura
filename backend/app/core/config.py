@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     gemini_model: str = "gemini-3.8-flash"
     gemini_embedding_model: str = "gemini-embedding-2"
-    llm_timeout_seconds: int = Field(default=20, ge=1, le=120)
+    llm_timeout_seconds: int = Field(default=30, ge=1, le=120)
     llm_max_retries: int = Field(default=1, ge=0, le=3)
 
     grok_api_key: str = ""

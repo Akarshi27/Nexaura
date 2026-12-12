@@ -189,13 +189,14 @@ def test_signup_requires_unused_id_reissue_backfill_and_demo_pin_reveal(
         json={
             "full_name": "Priya Nair",
             "email": "priya.nair@northstar.example",
+            "temporary_password": "TempPass!2026",
             "password": "StrongPass!2026",
             "id_number": "EMP-999999",
         },
     )
     assert no_id.status_code == 403
 
-    # Admin issues an unused SUP-<6 digits> ID bound to Priya's new email
+    # Admin issues an unused SUP-<6 digits> ID + auto-generated temp password bound to Priya's email
     issued = client.post(
         "/api/admin/id-numbers",
         json={
@@ -207,14 +208,17 @@ def test_signup_requires_unused_id_reissue_backfill_and_demo_pin_reveal(
     )
     assert issued.status_code == 200
     sup_id = issued.json()["plaintext_id_number"]
+    temp_pw = issued.json()["temporary_password"]
     assert re.match(r"^SUP-\d{6}$", sup_id)
     assert ID_SIX_DIGIT_RE.match(sup_id)
+    assert temp_pw and len(temp_pw) >= 8
 
-    # Plaintext ID must NOT be stored in DB
+    # Plaintext ID & temporary password must NOT be stored in DB
     db = get_db()
     id_doc = db.id_numbers.find_one({"record_id": issued.json()["record_id"]})
     assert id_doc is not None
     assert sup_id not in str(id_doc)
+    assert temp_pw not in str(id_doc)
 
     # Signing up under a different email with Priya's ID fails with "This is not your ID number."
     wrong_email = client.post(
@@ -222,6 +226,7 @@ def test_signup_requires_unused_id_reissue_backfill_and_demo_pin_reveal(
         json={
             "full_name": "Other User",
             "email": "other.user@northstar.example",
+            "temporary_password": temp_pw,
             "password": "StrongPass!2026",
             "id_number": sup_id,
         },
@@ -229,19 +234,40 @@ def test_signup_requires_unused_id_reissue_backfill_and_demo_pin_reveal(
     assert wrong_email.status_code == 403
     assert wrong_email.json()["message"] == "This is not your ID number."
 
-    # Weak password rejected
+    # Wrong temporary password rejected
+    wrong_temp = client.post(
+        "/api/auth/signup",
+        json={
+            "full_name": "Priya Nair",
+            "email": "priya.nair@northstar.example",
+            "temporary_password": "WrongTempPassword!1",
+            "password": "StrongPass!2026",
+            "id_number": sup_id,
+        },
+    )
+    assert wrong_temp.status_code == 403
+    assert wrong_temp.json()["code"] == "INVALID_TEMP_PASSWORD"
+
+    # Weak permanent password rejected
     weak = client.post(
         "/api/auth/signup",
-        json={"full_name": "Priya Nair", "email": "priya.nair@northstar.example", "password": "weak", "id_number": sup_id},
+        json={
+            "full_name": "Priya Nair",
+            "email": "priya.nair@northstar.example",
+            "temporary_password": temp_pw,
+            "password": "weak",
+            "id_number": sup_id,
+        },
     )
     assert weak.status_code in {400, 422}
 
-    # Valid signup succeeds and ID decides role + queues
+    # Valid signup succeeds with temp password and sets Priya's permanent password + role
     ok = client.post(
         "/api/auth/signup",
         json={
             "full_name": "Priya Nair",
             "email": "priya.nair@northstar.example",
+            "temporary_password": temp_pw,
             "password": "StrongPass!2026",
             "id_number": sup_id,
         },
@@ -251,12 +277,20 @@ def test_signup_requires_unused_id_reissue_backfill_and_demo_pin_reveal(
     assert ok.json()["user"]["assigned_queues"] == ["Network Operations"]
     new_user_id = ok.json()["user"]["user_id"]
 
+    # Temp password cannot be used to log in directly (must use permanent password)
+    temp_login = client.post(
+        "/api/auth/login",
+        json={"email": "priya.nair@northstar.example", "password": temp_pw, "id_number": sup_id},
+    )
+    assert temp_login.status_code == 401
+
     # Reusing already-registered ID fails
     reuse = client.post(
         "/api/auth/signup",
         json={
             "full_name": "Priya Clone",
             "email": "priya.nair@northstar.example",
+            "temporary_password": temp_pw,
             "password": "StrongPass!2026",
             "id_number": sup_id,
         },

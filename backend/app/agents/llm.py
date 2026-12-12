@@ -81,16 +81,38 @@ class LLMAdapter:
                     self._record_success()
                     return text, False
                 if provider == "gemini":
-                    text = self._call_gemini(
-                        base_url=base_url,
-                        api_key=api_key,
-                        model=model,
-                        system_prompt=system_prompt,
-                        user_prompt=user_prompt,
-                        temperature=temperature,
-                        timeout=settings.llm_timeout_seconds,
-                        response_mime_type=response_mime_type,
-                    )
+                    try:
+                        text = self._call_gemini(
+                            base_url=base_url,
+                            api_key=api_key,
+                            model=model,
+                            system_prompt=system_prompt,
+                            user_prompt=user_prompt,
+                            temperature=temperature,
+                            timeout=settings.llm_timeout_seconds,
+                            response_mime_type=response_mime_type,
+                        )
+                    except (httpx.TimeoutException, httpx.HTTPStatusError) as primary_exc:
+                        status_code = getattr(getattr(primary_exc, "response", None), "status_code", None)
+                        if model != "gemini-3.5-flash-lite" and (
+                            isinstance(primary_exc, httpx.TimeoutException) or status_code in {404, 429, 503}
+                        ):
+                            logger.warning(
+                                "Primary Gemini model unavailable/slow; retrying with gemini-3.5-flash-lite.",
+                                extra={"extra_data": {"primary_model": model, "status_code": status_code}},
+                            )
+                            text = self._call_gemini(
+                                base_url=base_url,
+                                api_key=api_key,
+                                model="gemini-3.5-flash-lite",
+                                system_prompt=system_prompt,
+                                user_prompt=user_prompt,
+                                temperature=temperature,
+                                timeout=min(settings.llm_timeout_seconds, 15),
+                                response_mime_type=response_mime_type,
+                            )
+                        else:
+                            raise
                     self._record_success()
                     return text, False
             except Exception as exc:
@@ -179,7 +201,12 @@ class LLMAdapter:
             resp = client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
-            return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            parts = data["candidates"][0]["content"].get("parts", [])
+            non_thought_texts = [p["text"] for p in parts if isinstance(p, dict) and "text" in p and not p.get("thought")]
+            if non_thought_texts:
+                return "\n".join(non_thought_texts).strip()
+            all_texts = [p["text"] for p in parts if isinstance(p, dict) and "text" in p]
+            return "\n".join(all_texts).strip()
 
 
 llm_adapter = LLMAdapter()

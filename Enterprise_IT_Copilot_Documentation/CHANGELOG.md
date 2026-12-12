@@ -36,6 +36,14 @@
 
 ## Implementation entries
 
+### 2026-12-13 — Temporary-Password ID Invite Flow & Fast Greeting / LLM Triage Fix
+- **Status:** Verified
+- **Summary:**
+  1. **Pre-Issued ID + Temporary Password Signup:** Updated `issue_id_number` (`POST /api/admin/id-numbers`) and Admin UI (`AdminView.tsx`) so admins issue both an ID number and a temporary password (optional custom or auto-generated strong password shown once) bound to the new user's email (`temp_password_hash` stored hashed in `id_numbers` and cleared upon signup). Updated `POST /api/auth/signup` and `LoginView.tsx` so new users sign up with `full_name`, `email`, `id_number`, `temporary_password`, and their new permanent `password`.
+  2. **Greetings & Live Gemini Triage Fix:** Expanded casual greeting/smalltalk detection (`"hi bruv"`, `"hey bro"`, `"yo"`, etc.) with fast-path routing in `backend/app/orchestration/graph.py` so greetings reply cleanly without 20s+ LLM timeouts or `P3`/`Offline mode` fallbacks. Normalized non-enum Gemini triage JSON fields (`"General"`, `"Low"`, etc.) without dropping valid `intent` classifications, bumped default `llm_timeout_seconds` to `30`, and added automatic `gemini-3.5-flash-lite` fallback in `backend/app/agents/llm.py` when `gemini-3.8-flash` hits `404`/`429`/timeout.
+- **Files modified:** `README.md`, `backend/app/agents/llm.py`, `backend/app/api/admin.py`, `backend/app/api/auth.py`, `backend/app/auth/id_numbers.py`, `backend/app/core/config.py`, `backend/app/models/schemas.py`, `backend/app/orchestration/graph.py`, `backend/tests/test_auth_rbac.py`, `backend/tests/test_orchestration_and_eval.py`, `backend/tests/test_phase6_and_acceptance.py`, `frontend/src/App.test.tsx`, `frontend/src/features/admin/AdminView.tsx`, `frontend/src/features/auth/LoginView.tsx`, `frontend/src/services/api.ts`, `frontend/src/types/api.ts`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** `ruff check app` (`All checks passed!`), `pytest -v` (`42 passed` in 157.39s), `npm test` (`9 passed` across 2 files), `npm run build` (`tsc -b && vite build` 0 errors).
+
 ### 2026-12-13 — 6-Digit Personal ID Numbers & Startup Super Admin Provisioning
 - **Status:** Verified
 - **Summary:**

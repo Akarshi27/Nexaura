@@ -8,6 +8,7 @@ from typing import List, Optional, Tuple
 
 from pymongo.database import Database
 
+from app.auth.security import hash_password, is_valid_password
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.models.schemas import (
@@ -55,6 +56,16 @@ def make_id_hint(value: str) -> str:
     return f"****{normalized[-2:]}"
 
 
+def generate_temporary_password() -> str:
+    """Generate a strong initial temporary password meeting all password complexity rules."""
+    upper = secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ")
+    lower = "".join(secrets.choice("abcdefghijkmnopqrstuvwxyz") for _ in range(4))
+    digits = "".join(secrets.choice("23456789") for _ in range(3))
+    special = secrets.choice("!@#$%^&*")
+    tail = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789") for _ in range(3))
+    return f"Nx{upper}{lower}{special}{digits}{tail}"
+
+
 def generate_unique_id_number(role: Role, db: Optional[Database] = None) -> str:
     """Generate a unique <ROLE>-<6 digits> ID number that does not exist in id_numbers."""
     target_db = db if db is not None else get_db()
@@ -74,6 +85,7 @@ def issue_id_number(
     assigned_email: Optional[str] = None,
     assigned_queues: Optional[List[str]] = None,
     plaintext_override: Optional[str] = None,
+    temporary_password: Optional[str] = None,
     status: str = "unused",
     db: Optional[Database] = None,
 ) -> IdNumberIssuedResponse:
@@ -100,6 +112,21 @@ def issue_id_number(
     record_id = f"IDN-{uuid.uuid4().hex[:10].upper()}"
     email_norm = assigned_email.strip().lower() if assigned_email else None
 
+    temp_pw_plain: Optional[str] = None
+    temp_pw_hash: Optional[str] = None
+    if status == "unused":
+        if temporary_password and temporary_password.strip():
+            temp_pw_plain = temporary_password.strip()
+            if not is_valid_password(temp_pw_plain):
+                raise AppError(
+                    400,
+                    "WEAK_PASSWORD",
+                    "Temporary password must be at least 8 characters and include uppercase, lowercase, a number, and a special character.",
+                )
+        else:
+            temp_pw_plain = generate_temporary_password()
+        temp_pw_hash = hash_password(temp_pw_plain)
+
     doc = {
         "record_id": record_id,
         "id_hash": id_hash,
@@ -113,6 +140,8 @@ def issue_id_number(
         "created_at": now,
         "used_at": now if status == "active" else None,
     }
+    if temp_pw_hash:
+        doc["temp_password_hash"] = temp_pw_hash
     target_db.id_numbers.insert_one(doc)
 
     if actor:
@@ -137,6 +166,7 @@ def issue_id_number(
         created_at=now,
         used_at=doc["used_at"],
         plaintext_id_number=plaintext,
+        temporary_password=temp_pw_plain,
     )
 
 

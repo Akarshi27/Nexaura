@@ -92,6 +92,7 @@ export function AdminView({
   // ID number issue state
   const [issueRole, setIssueRole] = useState<Role>('employee');
   const [issueEmail, setIssueEmail] = useState('');
+  const [issueTempPassword, setIssueTempPassword] = useState('');
   const [issueQueues, setIssueQueues] = useState('');
   const [issuedSecretOnce, setIssuedSecretOnce] = useState<IdNumberIssuedResponse | null>(null);
   const [backfilledOnce, setBackfilledOnce] = useState<IdNumberIssuedResponse[]>([]);
@@ -264,9 +265,11 @@ export function AdminView({
         role: issueRole,
         assigned_email: emailTrimmed,
         assigned_queues: queues,
+        temporary_password: issueTempPassword.trim() || undefined,
       });
       setIssuedSecretOnce(issued);
       setIssueEmail('');
+      setIssueTempPassword('');
       setIssueQueues('');
       await loadGovernance();
     } catch (err) {
@@ -643,8 +646,14 @@ export function AdminView({
 
               {issuedSecretOnce && (
                 <div className="alert alert-warning" role="status">
-                  <strong>Save this personal ID number now (shown once only):</strong>{' '}
-                  <span className="tabular">{issuedSecretOnce.plaintext_id_number}</span> ({issuedSecretOnce.role.replace(/_/g, ' ')})
+                  <strong>Save these credentials now (shown once only):</strong>{' '}
+                  ID: <span className="tabular">{issuedSecretOnce.plaintext_id_number}</span>
+                  {issuedSecretOnce.temporary_password && (
+                    <>
+                      {' | '}Temporary Password: <span className="tabular">{issuedSecretOnce.temporary_password}</span>
+                    </>
+                  )}{' '}
+                  ({issuedSecretOnce.role.replace(/_/g, ' ')})
                 </div>
               )}
 
@@ -678,11 +687,19 @@ export function AdminView({
                   <input
                     type="email"
                     className="text-input"
-                    style={{ width: 230 }}
+                    style={{ width: 220 }}
                     placeholder="New user's email (required)"
                     value={issueEmail}
                     onChange={(e) => setIssueEmail(e.target.value)}
                     required
+                  />
+                  <input
+                    type="text"
+                    className="text-input"
+                    style={{ width: 230 }}
+                    placeholder="Optional temp password (auto if blank)"
+                    value={issueTempPassword}
+                    onChange={(e) => setIssueTempPassword(e.target.value)}
                   />
                   {issueRole === 'support_engineer' && (
                     <input

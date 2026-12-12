@@ -47,6 +47,7 @@ export interface IdNumberSummary {
 
 export interface IdNumberIssuedResponse extends IdNumberSummary {
   plaintext_id_number: string;
+  temporary_password?: string | null;
 }
 
 export interface TokenResponse {

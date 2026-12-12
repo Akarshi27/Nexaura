@@ -301,9 +301,10 @@ def test_prompt_acceptance_cases_greetings_offtopic_security_injection_and_unkno
     client: TestClient,
     employee_alex_headers: dict,
     admin_headers: dict,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # 1. "hi" and "hello what's your name" -> friendly short reply, no ticket
-    for greeting in ["hi", "hello what's your name"]:
+    # 1. Casual & standard greetings -> friendly short reply, no ticket, no offline fallback
+    for greeting in ["hi", "hi bruv", "hello what's your name"]:
         conv = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
         cid = conv["conversation_id"]
         r = client.post(f"/api/conversations/{cid}/messages", json={"message": greeting}, headers=employee_alex_headers)
@@ -313,8 +314,30 @@ def test_prompt_acceptance_cases_greetings_offtopic_security_injection_and_unkno
         assert body["ticket_id"] is None
         assert body["urgency"] is None
         assert body["messages"][-1]["sources"] == []
+        assert body["messages"][-1]["offline_mode"] is False
         reply_text = body["messages"][-1]["content"]
         assert 15 < len(reply_text) < 400
+
+    # Unusual greeting via LLM returning "category": "General", "priority": "Low" still stays a clean greeting
+    import app.orchestration.graph as graph_mod
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            graph_mod.llm_adapter,
+            "generate_text_with_meta",
+            lambda **kwargs: ('{"intent":"greeting","category":"General","priority":"Low","priority_reason":"Casual greeting"}', False),
+        )
+        conv_llm_greet = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+        r_llm_greet = client.post(
+            f"/api/conversations/{conv_llm_greet['conversation_id']}/messages",
+            json={"message": "bonjour friend!"},
+            headers=employee_alex_headers,
+        )
+        assert r_llm_greet.status_code == 200
+        assert r_llm_greet.json()["workflow_status"] == "answered"
+        assert r_llm_greet.json()["ticket_id"] is None
+        assert r_llm_greet.json()["urgency"] is None
+        assert r_llm_greet.json()["messages"][-1]["offline_mode"] is False
 
     # 2. "today's news" -> politely decline, no ticket
     conv_news = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
