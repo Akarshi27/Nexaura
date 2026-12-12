@@ -19,8 +19,8 @@ from app.tools.base import SIM_STATE
 def run_evaluation() -> dict:
     os.environ.setdefault("DEMO_EMP_ALEX_PASSWORD", "EvalEmpAlex!2026")
     os.environ.setdefault("DEMO_EMP_MAYA_PASSWORD", "EvalEmpMaya!2026")
-    os.environ.setdefault("DEMO_EMP_ALEX_CODE", "EMP-EVALA1")
-    os.environ.setdefault("DEMO_EMP_MAYA_CODE", "EMP-EVALM1")
+    os.environ.setdefault("DEMO_EMP_ALEX_ID", "EMP-100011")
+    os.environ.setdefault("DEMO_EMP_MAYA_ID", "EMP-100012")
     get_settings.cache_clear()
 
     db_name = f"nexaura_eval_{uuid.uuid4().hex[:8]}"
@@ -48,11 +48,11 @@ def run_evaluation() -> dict:
             maya = demo_users[1]
             alex_token = client.post(
                 "/api/auth/login",
-                json={"email": alex["email"], "password": alex["demo_password"], "access_code": alex["demo_access_code"]},
+                json={"email": alex["email"], "password": alex["demo_password"], "id_number": alex["demo_id_number"]},
             ).json()["access_token"]
             maya_token = client.post(
                 "/api/auth/login",
-                json={"email": maya["email"], "password": maya["demo_password"], "access_code": maya["demo_access_code"]},
+                json={"email": maya["email"], "password": maya["demo_password"], "id_number": maya["demo_id_number"]},
             ).json()["access_token"]
             alex_h = {"Authorization": f"Bearer {alex_token}"}
             maya_h = {"Authorization": f"Bearer {maya_token}"}

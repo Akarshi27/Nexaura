@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../../services/api';
 import type {
-  AccessCodeIssuedResponse,
-  AccessCodeSummary,
   AdminAnalytics,
   AuditEvent,
   DocumentRecord,
+  IdNumberIssuedResponse,
+  IdNumberSummary,
   KnowledgeGapEntry,
   Role,
   SystemStatus,
@@ -61,7 +61,7 @@ export function AdminView({
 }: AdminViewProps) {
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
   const [users, setUsers] = useState<UserPublic[]>([]);
-  const [accessCodes, setAccessCodes] = useState<AccessCodeSummary[]>([]);
+  const [idNumbers, setIdNumbers] = useState<IdNumberSummary[]>([]);
   const [audits, setAudits] = useState<AuditEvent[]>([]);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
@@ -89,11 +89,12 @@ export function AdminView({
   } | null>(null);
   const [replaceFile, setReplaceFile] = useState<File | null>(null);
 
-  // Access code issue state
+  // ID number issue state
   const [issueRole, setIssueRole] = useState<Role>('employee');
   const [issueEmail, setIssueEmail] = useState('');
   const [issueQueues, setIssueQueues] = useState('');
-  const [issuedSecretOnce, setIssuedSecretOnce] = useState<AccessCodeIssuedResponse | null>(null);
+  const [issuedSecretOnce, setIssuedSecretOnce] = useState<IdNumberIssuedResponse | null>(null);
+  const [backfilledOnce, setBackfilledOnce] = useState<IdNumberIssuedResponse[]>([]);
 
   const isSuperAdmin = currentUser.role === 'super_admin';
 
@@ -112,14 +113,14 @@ export function AdminView({
         api.listUsers(),
         api.listAuditEvents(eventFilter || undefined),
         api.getSystemStatus(),
-        api.listAccessCodes(),
+        api.listIdNumbers(),
         api.getAdminAnalytics(startDate || undefined, endDate || undefined),
         api.getKnowledgeGaps(),
       ]);
       setUsers(u);
       setAudits(a);
       setStatus(s);
-      setAccessCodes(c);
+      setIdNumbers(c);
       setAnalytics(an);
       setGaps(g);
     } catch (err) {
@@ -244,18 +245,24 @@ export function AdminView({
     }
   }
 
-  async function handleIssueAccessCode(e: FormEvent) {
+  async function handleIssueIdNumber(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setIssuedSecretOnce(null);
+    setBackfilledOnce([]);
+    const emailTrimmed = issueEmail.trim();
+    if (!emailTrimmed) {
+      setError("Enter the new user's email address to issue an ID number.");
+      return;
+    }
     try {
       const queues = issueQueues
         .split(',')
         .map((q) => q.trim())
         .filter(Boolean);
-      const issued = await api.issueAccessCode({
+      const issued = await api.issueIdNumber({
         role: issueRole,
-        assigned_email: issueEmail.trim() || undefined,
+        assigned_email: emailTrimmed,
         assigned_queues: queues,
       });
       setIssuedSecretOnce(issued);
@@ -263,19 +270,36 @@ export function AdminView({
       setIssueQueues('');
       await loadGovernance();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to issue access code.');
+      setError(err instanceof ApiError ? err.message : 'Failed to issue ID number.');
     }
   }
 
-  async function handleReissueCode(userId: string) {
+  async function handleReissueId(userId: string) {
     setError(null);
     setIssuedSecretOnce(null);
+    setBackfilledOnce([]);
     try {
-      const issued = await api.reissueUserAccessCode(userId);
+      const issued = await api.reissueUserIdNumber(userId);
       setIssuedSecretOnce(issued);
       await loadGovernance();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to reissue access code.');
+      setError(err instanceof ApiError ? err.message : 'Failed to issue ID number.');
+    }
+  }
+
+  async function handleBackfillMissingIds() {
+    setError(null);
+    setIssuedSecretOnce(null);
+    setBackfilledOnce([]);
+    try {
+      const list = await api.backfillIdNumbers();
+      setBackfilledOnce(list);
+      if (list.length === 0) {
+        setMessage('All users within your scope already have an ID number.');
+      }
+      await loadGovernance();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to backfill missing ID numbers.');
     }
   }
 
@@ -619,32 +643,46 @@ export function AdminView({
 
               {issuedSecretOnce && (
                 <div className="alert alert-warning" role="status">
-                  <strong>Save this personal access code now (shown once only):</strong>{' '}
-                  <span className="tabular">{issuedSecretOnce.plaintext_code}</span> ({issuedSecretOnce.role.replace(/_/g, ' ')})
+                  <strong>Save this personal ID number now (shown once only):</strong>{' '}
+                  <span className="tabular">{issuedSecretOnce.plaintext_id_number}</span> ({issuedSecretOnce.role.replace(/_/g, ' ')})
                 </div>
               )}
 
-              <form className="panel-box" onSubmit={handleIssueAccessCode}>
-                <div className="section-subhead">Issue New Access Code (Signup Invite)</div>
+              {backfilledOnce.length > 0 && (
+                <div className="alert alert-warning" role="status">
+                  <strong>Issued missing ID numbers (shown once only):</strong>
+                  <div style={{ marginTop: 4 }}>
+                    {backfilledOnce.map((b) => (
+                      <div key={b.record_id} className="tabular">
+                        {b.assigned_email}: <strong>{b.plaintext_id_number}</strong> ({b.role.replace(/_/g, ' ')})
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <form className="panel-box" onSubmit={handleIssueIdNumber}>
+                <div className="section-subhead">Issue New ID Number (Signup Invite)</div>
                 <div className="filters-row">
                   <select
                     className="select-input"
-                    style={{ width: 170 }}
+                    style={{ width: 205 }}
                     value={issueRole}
                     onChange={(e) => setIssueRole(e.target.value as Role)}
                   >
-                    <option value="employee">employee (EMP-)</option>
-                    <option value="support_engineer">support_engineer (SUP-)</option>
-                    {isSuperAdmin && <option value="admin">admin (ADM-)</option>}
-                    {isSuperAdmin && <option value="super_admin">super_admin (SA-)</option>}
+                    <option value="employee">employee (EMP-######)</option>
+                    <option value="support_engineer">support_engineer (SUP-######)</option>
+                    {isSuperAdmin && <option value="admin">admin (ADM-######)</option>}
+                    {isSuperAdmin && <option value="super_admin">super_admin (SA-######)</option>}
                   </select>
                   <input
                     type="email"
                     className="text-input"
-                    style={{ width: 220 }}
-                    placeholder="Optional bound email"
+                    style={{ width: 230 }}
+                    placeholder="New user's email (required)"
                     value={issueEmail}
                     onChange={(e) => setIssueEmail(e.target.value)}
+                    required
                   />
                   {issueRole === 'support_engineer' && (
                     <input
@@ -656,20 +694,27 @@ export function AdminView({
                       onChange={(e) => setIssueQueues(e.target.value)}
                     />
                   )}
-                  <button type="submit" className="btn btn-primary btn-sm">Issue code</button>
+                  <button type="submit" className="btn btn-primary btn-sm">Issue ID</button>
                 </div>
               </form>
 
               <div className="panel-box" style={{ padding: 0, overflow: 'hidden' }}>
-                <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
-                  <div className="section-subhead" style={{ marginBottom: 0 }}>Users, Roles &amp; Access Codes</div>
+                <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <div className="section-subhead" style={{ marginBottom: 0 }}>Users, Roles &amp; ID Numbers</div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void handleBackfillMissingIds()}
+                  >
+                    Backfill missing IDs
+                  </button>
                 </div>
                 <table className="data-table">
                   <thead>
                     <tr>
                       <th>Name</th>
                       <th>Email</th>
-                      <th>Code Hint</th>
+                      <th>ID Hint</th>
                       <th>Role</th>
                       <th>Actions</th>
                     </tr>
@@ -686,7 +731,7 @@ export function AdminView({
                             )}
                           </td>
                           <td>{u.email}</td>
-                          <td className="tabular">{u.access_code_hint || 'None'}</td>
+                          <td className="tabular">{u.id_number_hint || 'None'}</td>
                           <td>
                             <select
                               className="select-input"
@@ -709,9 +754,9 @@ export function AdminView({
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm"
-                                onClick={() => void handleReissueCode(u.user_id)}
+                                onClick={() => void handleReissueId(u.user_id)}
                               >
-                                Reissue code
+                                {u.id_number_hint ? 'Reissue ID' : 'Issue ID'}
                               </button>
                             ) : (
                               <span className="composer-hint">Super Admin only</span>
@@ -726,24 +771,24 @@ export function AdminView({
 
               <div className="panel-box" style={{ padding: 0, overflow: 'hidden' }}>
                 <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
-                  <div className="section-subhead" style={{ marginBottom: 0 }}>Issued Access Codes ({accessCodes.length})</div>
+                  <div className="section-subhead" style={{ marginBottom: 0 }}>Issued ID Numbers ({idNumbers.length})</div>
                 </div>
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Hint</th>
+                      <th>ID Hint</th>
                       <th>Role</th>
                       <th>Status</th>
                       <th>Assigned Email</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {accessCodes.map((c) => (
-                      <tr key={c.code_id}>
-                        <td className="tabular"><strong>{c.code_hint}</strong></td>
+                    {idNumbers.map((c) => (
+                      <tr key={c.record_id}>
+                        <td className="tabular"><strong>{c.id_hint}</strong></td>
                         <td>{c.role}</td>
                         <td><span className="badge">{c.status}</span></td>
-                        <td>{c.assigned_email || 'Any matching user'}</td>
+                        <td>{c.assigned_email || '—'}</td>
                       </tr>
                     ))}
                   </tbody>

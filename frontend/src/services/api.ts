@@ -1,6 +1,4 @@
 import type {
-  AccessCodeIssuedResponse,
-  AccessCodeSummary,
   AdminAnalytics,
   ApprovalRequestModel,
   AssigneeOption,
@@ -9,6 +7,8 @@ import type {
   ConversationSummary,
   DemoAccountHint,
   DocumentRecord,
+  IdNumberIssuedResponse,
+  IdNumberSummary,
   IssueCategory,
   KnowledgeGapEntry,
   NotificationModel,
@@ -87,17 +87,17 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  login(email: string, password: string, accessCode: string): Promise<TokenResponse> {
+  login(email: string, password: string, idNumber: string): Promise<TokenResponse> {
     return request<TokenResponse>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password, access_code: accessCode }),
+      body: JSON.stringify({ email, password, id_number: idNumber }),
     });
   },
 
-  signup(fullName: string, email: string, password: string, accessCode: string): Promise<TokenResponse> {
+  signup(fullName: string, email: string, password: string, idNumber: string): Promise<TokenResponse> {
     return request<TokenResponse>('/api/auth/signup', {
       method: 'POST',
-      body: JSON.stringify({ full_name: fullName, email, password, access_code: accessCode }),
+      body: JSON.stringify({ full_name: fullName, email, password, id_number: idNumber }),
     });
   },
 
@@ -109,8 +109,8 @@ export const api = {
     return request<DemoAccountHint[]>('/api/auth/demo-accounts');
   },
 
-  revealDemoPassword(email: string, pin: string): Promise<{ email: string; password: string; access_code: string }> {
-    return request<{ email: string; password: string; access_code: string }>('/api/auth/demo-accounts/reveal', {
+  revealDemoPassword(email: string, pin: string): Promise<{ email: string; password: string; id_number: string }> {
+    return request<{ email: string; password: string; id_number: string }>('/api/auth/demo-accounts/reveal', {
       method: 'POST',
       body: JSON.stringify({ email, pin }),
     });
@@ -301,29 +301,29 @@ export const api = {
     });
   },
 
-  listAccessCodes(): Promise<AccessCodeSummary[]> {
-    return request<AccessCodeSummary[]>('/api/admin/access-codes');
+  listIdNumbers(): Promise<IdNumberSummary[]> {
+    return request<IdNumberSummary[]>('/api/admin/id-numbers');
   },
 
-  issueAccessCode(payload: {
+  issueIdNumber(payload: {
     role: Role;
-    assigned_email?: string;
+    assigned_email: string;
     assigned_queues?: string[];
-  }): Promise<AccessCodeIssuedResponse> {
-    return request<AccessCodeIssuedResponse>('/api/admin/access-codes', {
+  }): Promise<IdNumberIssuedResponse> {
+    return request<IdNumberIssuedResponse>('/api/admin/id-numbers', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  reissueUserAccessCode(userId: string): Promise<AccessCodeIssuedResponse> {
-    return request<AccessCodeIssuedResponse>(`/api/admin/users/${userId}/reissue-code`, {
+  reissueUserIdNumber(userId: string): Promise<IdNumberIssuedResponse> {
+    return request<IdNumberIssuedResponse>(`/api/admin/users/${userId}/reissue-id`, {
       method: 'POST',
     });
   },
 
-  backfillAccessCodes(): Promise<AccessCodeIssuedResponse[]> {
-    return request<AccessCodeIssuedResponse[]>('/api/admin/access-codes/backfill', {
+  backfillIdNumbers(): Promise<IdNumberIssuedResponse[]> {
+    return request<IdNumberIssuedResponse[]>('/api/admin/id-numbers/backfill', {
       method: 'POST',
     });
   },

@@ -8,7 +8,7 @@ from typing import Any
 
 
 SENSITIVE_KEY_PATTERN = re.compile(
-    r"(password|passwd|secret|token|api_key|apikey|x-goog-api-key|authorization|otp|mfa_code|recovery_code|mongodb_uri|connection_string|card_number|access_code)",
+    r"(password|passwd|secret|token|api_key|apikey|x-goog-api-key|authorization|otp|mfa_code|recovery_code|mongodb_uri|connection_string|card_number|plaintext_id_number|super_admin_id|^id_number$|id_number_hash)",
     re.IGNORECASE,
 )
 BEARER_PATTERN = re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)

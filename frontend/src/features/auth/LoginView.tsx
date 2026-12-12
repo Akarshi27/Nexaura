@@ -15,7 +15,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [accessCode, setAccessCode] = useState('');
+  const [idNumber, setIdNumber] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -25,7 +25,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
   const [activePinEmail, setActivePinEmail] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
-  const [revealedCreds, setRevealedCreds] = useState<Record<string, { password: string; access_code: string }>>({});
+  const [revealedCreds, setRevealedCreds] = useState<Record<string, { password: string; id_number: string }>>({});
   const [visibleDemoEmails, setVisibleDemoEmails] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -68,13 +68,13 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
         setError('Password does not meet all security constraints below.');
         return;
       }
-      if (!accessCode.trim()) {
-        setError('Enter an unused admin-issued access code (e.g. EMP-XXXXXX).');
+      if (!idNumber.trim()) {
+        setError('Enter your admin-issued ID number (e.g. EMP-123456).');
         return;
       }
       setLoading(true);
       try {
-        const res = await api.signup(fullName.trim(), email.trim(), password, accessCode.trim());
+        const res = await api.signup(fullName.trim(), email.trim(), password, idNumber.trim());
         onLoginSuccess(res);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Unable to create account.');
@@ -84,13 +84,13 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
       return;
     }
 
-    if (!emailValid || !password || !accessCode.trim()) {
-      setError('Enter a valid email address, password, and access code.');
+    if (!emailValid || !password || !idNumber.trim()) {
+      setError('Enter a valid email address, password, and ID number.');
       return;
     }
     setLoading(true);
     try {
-      const res = await api.login(email.trim(), password, accessCode.trim());
+      const res = await api.login(email.trim(), password, idNumber.trim());
       onLoginSuccess(res);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to reach the authentication service.');
@@ -117,7 +117,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
     }
     try {
       const res = await api.revealDemoPassword(accEmail, pinInput.trim());
-      setRevealedCreds((prev) => ({ ...prev, [accEmail]: { password: res.password, access_code: res.access_code } }));
+      setRevealedCreds((prev) => ({ ...prev, [accEmail]: { password: res.password, id_number: res.id_number } }));
       setVisibleDemoEmails((prev) => ({ ...prev, [accEmail]: true }));
       setActivePinEmail(null);
       setPinInput('');
@@ -222,16 +222,16 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
           )}
 
           <div className="field-group">
-            <label className="field-label" htmlFor="login-access-code">
-              Access code
+            <label className="field-label" htmlFor="login-id-number">
+              ID number
             </label>
             <input
-              id="login-access-code"
+              id="login-id-number"
               type="text"
               className="text-input auth-glass-input tabular"
-              placeholder={mode === 'signup' ? 'Admin-issued code (e.g. EMP-XXXXXX)' : 'Your personal access code'}
-              value={accessCode}
-              onChange={(e) => setAccessCode(e.target.value.toUpperCase())}
+              placeholder={mode === 'signup' ? 'Admin-issued ID (e.g. EMP-123456)' : 'Your personal ID number (e.g. EMP-123456)'}
+              value={idNumber}
+              onChange={(e) => setIdNumber(e.target.value.toUpperCase())}
               autoComplete="off"
               required
             />
@@ -285,7 +285,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
                           setEmail(acc.email);
                           if (revealed) {
                             setPassword(revealed.password);
-                            setAccessCode(revealed.access_code);
+                            setIdNumber(revealed.id_number);
                           }
                           setError(null);
                         }}
@@ -310,7 +310,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
                     {revealed && (
                       <div className="demo-pass-row">
                         <span className="tabular demo-pass-value">
-                          {isVisible ? `${revealed.password} | ${revealed.access_code}` : '•••••••••••••• | ••••••••'}
+                          {isVisible ? `${revealed.password} | ${revealed.id_number}` : '•••••••••••••• | ••••••••••'}
                         </span>
                         <button
                           type="button"
@@ -319,7 +319,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
                           onClick={() => {
                             setEmail(acc.email);
                             setPassword(revealed.password);
-                            setAccessCode(revealed.access_code);
+                            setIdNumber(revealed.id_number);
                           }}
                         >
                           Use credentials

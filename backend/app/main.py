@@ -9,7 +9,11 @@ from pydantic import BaseModel
 from pymongo.errors import PyMongoError
 
 from app.api import admin, approvals, auth, conversations, documents, notifications, tickets
-from app.auth.seed import rotate_unconfigured_demo_accounts_in_production, seed_demo_users
+from app.auth.seed import (
+    ensure_startup_super_admin,
+    rotate_unconfigured_demo_accounts_in_production,
+    seed_demo_users,
+)
 from app.core.config import get_settings
 from app.core.database import check_mongo_health, ensure_indexes
 from app.core.errors import register_exception_handlers
@@ -43,6 +47,7 @@ async def lifespan(_: FastAPI):
     if check_mongo_health():
         try:
             ensure_indexes()
+            super_admin_created = ensure_startup_super_admin()
             rotated_demo = rotate_unconfigured_demo_accounts_in_production()
             users_seeded = seed_demo_users() if settings.should_seed_demo_users else 0
             kb_seeded = seed_sample_knowledge_base() if settings.seed_sample_kb else 0
@@ -54,6 +59,7 @@ async def lifespan(_: FastAPI):
                     "extra_data": {
                         "environment": settings.app_env,
                         "database": settings.mongodb_db_name,
+                        "super_admin_created": super_admin_created,
                         "rotated_demo": rotated_demo,
                         "users_seeded": users_seeded,
                         "kb_seeded": kb_seeded,

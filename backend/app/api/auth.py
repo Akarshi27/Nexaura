@@ -1,20 +1,27 @@
 """Authentication endpoints."""
 
-import re
 import uuid
 from typing import List
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
-from app.auth.access_codes import (
+from app.auth.id_numbers import (
     ROLE_PREFIX_MAP,
-    hash_access_code,
-    make_code_hint,
-    normalize_access_code,
-    validate_code_for_login,
+    hash_id_number,
+    is_valid_id_number_format,
+    make_id_hint,
+    normalize_id_number,
+    validate_id_for_login,
 )
-from app.auth.security import create_access_token, get_current_user, hash_password, verify_password
+from app.auth.security import (
+    create_access_token,
+    get_current_user,
+    hash_password,
+    is_valid_email,
+    is_valid_password,
+    verify_password,
+)
 from app.auth.seed import get_demo_seed_users
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -24,9 +31,6 @@ from app.security.guardrails import check_rate_limit
 from app.services.audit import record_audit_event
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
-
-EMAIL_REGEX = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-SPECIAL_CHAR_REGEX = re.compile(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>/?~`]")
 
 
 class DemoAccountHint(BaseModel):
@@ -44,7 +48,7 @@ class DemoRevealRequest(BaseModel):
 class DemoRevealResponse(BaseModel):
     email: str
     password: str
-    access_code: str
+    id_number: str
 
 
 def _validate_signup_constraints(payload: SignupRequest) -> tuple[str, str]:
@@ -54,15 +58,9 @@ def _validate_signup_constraints(payload: SignupRequest) -> tuple[str, str]:
 
     if len(name) < 2:
         raise AppError(400, "INVALID_NAME", "Full name must be at least 2 characters.")
-    if not EMAIL_REGEX.match(email):
+    if not is_valid_email(email):
         raise AppError(400, "INVALID_EMAIL", "Please enter a valid email address (for example, name@company.com).")
-    if (
-        len(password) < 8
-        or not re.search(r"[A-Z]", password)
-        or not re.search(r"[a-z]", password)
-        or not re.search(r"\d", password)
-        or not SPECIAL_CHAR_REGEX.search(password)
-    ):
+    if not is_valid_password(password):
         raise AppError(
             400,
             "WEAK_PASSWORD",
@@ -73,7 +71,7 @@ def _validate_signup_constraints(payload: SignupRequest) -> tuple[str, str]:
 
 @router.post("/signup", response_model=TokenResponse)
 async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
-    """Register a new account using an unused admin-issued access code that determines the role."""
+    """Register a new account using an unused admin-issued ID number for that user's email."""
     settings = get_settings()
     client_ip = request.client.host if request.client else "unknown"
     try:
@@ -86,43 +84,40 @@ async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
     if db.users.find_one({"email": email_normalized}):
         raise AppError(409, "EMAIL_EXISTS", "An account with this email address already exists.")
 
-    code_norm = normalize_access_code(payload.access_code)
-    code_hash = hash_access_code(code_norm)
-    code_doc = db.access_codes.find_one({"code_hash": code_hash})
-    if not code_doc or code_doc.get("status") != "unused":
-        record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "invalid_or_used_code"})
-        raise AppError(403, "INVALID_ACCESS_CODE", "A valid, unused access code issued by an administrator is required to sign up.")
+    id_norm = normalize_id_number(payload.id_number)
+    if not is_valid_id_number_format(id_norm):
+        record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "invalid_id_format"})
+        raise AppError(
+            403,
+            "INVALID_ID_NUMBER",
+            "A valid, unused ID number (SA-/ADM-/SUP-/EMP- plus 6 digits) issued by an administrator is required to sign up.",
+        )
 
-    bound_email = code_doc.get("assigned_email")
-    if bound_email and bound_email.lower() != email_normalized:
-        record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "code_bound_to_other_user"})
-        raise AppError(403, "INVALID_ACCESS_CODE", "This is not your access code.")
+    id_hash = hash_id_number(id_norm)
+    id_doc = db.id_numbers.find_one({"id_hash": id_hash})
+    if not id_doc or id_doc.get("status") != "unused":
+        record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "invalid_or_used_id"})
+        raise AppError(
+            403,
+            "INVALID_ID_NUMBER",
+            "A valid, unused ID number issued by an administrator is required to sign up.",
+        )
 
-    assigned_role = Role(code_doc["role"])
-    expected_prefix = f"{ROLE_PREFIX_MAP[assigned_role]}-"
-    if not code_norm.startswith(expected_prefix):
-        raise AppError(403, "INVALID_ACCESS_CODE", "This is not your access code.")
+    bound_email = (id_doc.get("assigned_email") or "").strip().lower()
+    if not bound_email or bound_email != email_normalized:
+        record_audit_event("auth.signup_denied", outcome="denied", details={"email": email_normalized, "reason": "id_bound_to_other_user"})
+        raise AppError(403, "INVALID_ID_NUMBER", "This is not your ID number.")
+
+    assigned_role = Role(id_doc["role"])
+    if not is_valid_id_number_format(id_norm, assigned_role):
+        raise AppError(403, "INVALID_ID_NUMBER", "This is not your ID number.")
 
     now = utc_now_iso()
     user_id = f"usr-{ROLE_PREFIX_MAP[assigned_role].lower()}-{uuid.uuid4().hex[:8]}"
-    assigned_queues = list(code_doc.get("assigned_queues") or [])
-    code_hint = code_doc.get("code_hint") or make_code_hint(code_norm)
-    user_doc = {
-        "user_id": user_id,
-        "email": email_normalized,
-        "full_name": name,
-        "department": payload.department.strip() or "General",
-        "role": assigned_role.value,
-        "assigned_queues": assigned_queues,
-        "password_hash": hash_password(payload.password),
-        "access_code_hash": code_hash,
-        "access_code_hint": code_hint,
-        "is_active": True,
-        "created_at": now,
-    }
-    db.users.insert_one(user_doc)
-    db.access_codes.update_one(
-        {"code_id": code_doc["code_id"]},
+
+    # Atomically claim the unused ID number so it can never be registered twice
+    claim_res = db.id_numbers.update_one(
+        {"record_id": id_doc["record_id"], "status": "unused"},
         {
             "$set": {
                 "status": "active",
@@ -132,6 +127,29 @@ async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
             }
         },
     )
+    if claim_res.modified_count != 1:
+        raise AppError(
+            403,
+            "INVALID_ID_NUMBER",
+            "A valid, unused ID number issued by an administrator is required to sign up.",
+        )
+
+    assigned_queues = list(id_doc.get("assigned_queues") or [])
+    id_hint = id_doc.get("id_hint") or make_id_hint(id_norm)
+    user_doc = {
+        "user_id": user_id,
+        "email": email_normalized,
+        "full_name": name,
+        "department": payload.department.strip() or "General",
+        "role": assigned_role.value,
+        "assigned_queues": assigned_queues,
+        "password_hash": hash_password(payload.password),
+        "id_number_hash": id_hash,
+        "id_number_hint": id_hint,
+        "is_active": True,
+        "created_at": now,
+    }
+    db.users.insert_one(user_doc)
 
     user = UserPublic(
         user_id=user_id,
@@ -140,7 +158,7 @@ async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
         department=user_doc["department"],
         role=assigned_role,
         assigned_queues=assigned_queues,
-        access_code_hint=code_hint,
+        id_number_hint=id_hint,
         is_active=True,
         created_at=now,
     )
@@ -152,14 +170,14 @@ async def signup(payload: SignupRequest, request: Request) -> TokenResponse:
         resource_type="user",
         resource_id=user.user_id,
         outcome="success",
-        details={"code_id": code_doc["code_id"]},
+        details={"record_id": id_doc["record_id"]},
     )
     return TokenResponse(access_token=token, user=user)
 
 
 @router.post("/login", response_model=TokenResponse)
 async def login(payload: LoginRequest, request: Request) -> TokenResponse:
-    """Authenticate user by email, password, and personal access code and issue a signed JWT."""
+    """Authenticate user by email, password, and personal ID number and issue a signed JWT."""
     settings = get_settings()
     client_ip = request.client.host if request.client else "unknown"
     email_normalized = payload.email.strip().lower()
@@ -182,16 +200,16 @@ async def login(payload: LoginRequest, request: Request) -> TokenResponse:
         )
         raise AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.")
 
-    code_ok, code_err = validate_code_for_login(user_doc=user_doc, access_code=payload.access_code, db=db)
-    if not code_ok:
+    id_ok, id_err = validate_id_for_login(user_doc=user_doc, id_number=payload.id_number, db=db)
+    if not id_ok:
         record_audit_event(
             "auth.login_denied",
             actor_user_id=user_doc["user_id"],
             actor_role=user_doc["role"],
             outcome="denied",
-            details={"reason": "wrong_access_code"},
+            details={"reason": "wrong_id_number"},
         )
-        raise AppError(403, "INVALID_ACCESS_CODE", code_err or "This is not your access code.")
+        raise AppError(403, "INVALID_ID_NUMBER", id_err or "This is not your ID number.")
 
     if not user_doc.get("is_active", True):
         raise AppError(403, "USER_INACTIVE", "This account has been deactivated.")
@@ -203,7 +221,7 @@ async def login(payload: LoginRequest, request: Request) -> TokenResponse:
         department=user_doc["department"],
         role=Role(user_doc["role"]),
         assigned_queues=user_doc.get("assigned_queues", []),
-        access_code_hint=user_doc.get("access_code_hint"),
+        id_number_hint=user_doc.get("id_number_hint"),
         is_active=True,
         created_at=user_doc["created_at"],
     )
@@ -239,13 +257,13 @@ async def list_demo_accounts() -> List[DemoAccountHint]:
             department=u["department"],
         )
         for u in get_demo_seed_users()
-        if u.get("demo_password") and u.get("demo_access_code")
+        if u.get("demo_password") and u.get("demo_id_number")
     ]
 
 
 @router.post("/demo-accounts/reveal", response_model=DemoRevealResponse)
 async def reveal_demo_account_password(payload: DemoRevealRequest) -> DemoRevealResponse:
-    """Reveal a specific local dev demo password and access code only after validating the env PIN."""
+    """Reveal a specific local dev demo password and ID number only after validating the env PIN."""
     settings = get_settings()
     expected_pin = settings.dev_demo_reveal_pin.strip()
     if not settings.demo_hints_enabled or not expected_pin:
@@ -255,10 +273,10 @@ async def reveal_demo_account_password(payload: DemoRevealRequest) -> DemoReveal
 
     email_norm = payload.email.strip().lower()
     matched = next((u for u in get_demo_seed_users() if u["email"].lower() == email_norm), None)
-    if not matched or not matched.get("demo_password") or not matched.get("demo_access_code"):
+    if not matched or not matched.get("demo_password") or not matched.get("demo_id_number"):
         raise AppError(404, "DEMO_ACCOUNT_NOT_FOUND", "Demo account not found.")
     return DemoRevealResponse(
         email=matched["email"],
         password=matched["demo_password"],
-        access_code=matched["demo_access_code"],
+        id_number=matched["demo_id_number"],
     )

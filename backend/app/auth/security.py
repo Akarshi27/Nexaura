@@ -1,6 +1,7 @@
 """JWT authentication, bcrypt password hashing, and backend-enforced RBAC dependencies."""
 
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Callable
 
 import bcrypt
@@ -13,6 +14,25 @@ from app.core.database import get_db
 from app.core.errors import AppError
 from app.models.schemas import Role, UserPublic
 from app.services.audit import record_audit_event
+
+
+EMAIL_REGEX = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+SPECIAL_CHAR_REGEX = re.compile(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>/?~`]")
+
+
+def is_valid_email(email: str) -> bool:
+    return bool(EMAIL_REGEX.match((email or "").strip().lower()))
+
+
+def is_valid_password(password: str) -> bool:
+    return bool(
+        password
+        and len(password) >= 8
+        and re.search(r"[A-Z]", password)
+        and re.search(r"[a-z]", password)
+        and re.search(r"\d", password)
+        and SPECIAL_CHAR_REGEX.search(password)
+    )
 
 
 def hash_password(plain_password: str) -> str:
@@ -82,7 +102,7 @@ def get_current_user(token: str = Depends(extract_bearer_token)) -> UserPublic:
         department=user_doc["department"],
         role=Role(user_doc["role"]),
         assigned_queues=user_doc.get("assigned_queues", []),
-        access_code_hint=user_doc.get("access_code_hint"),
+        id_number_hint=user_doc.get("id_number_hint"),
         is_active=user_doc.get("is_active", True),
         created_at=user_doc["created_at"],
     )

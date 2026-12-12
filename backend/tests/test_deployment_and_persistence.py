@@ -133,7 +133,7 @@ def test_database_unavailable_returns_degraded_health_and_503(monkeypatch: pytes
                 json={
                     "email": "alex.rivera@northstar.example",
                     "password": get_settings().demo_emp_alex_password or "TestPassword!1",
-                    "access_code": "EMP-ALEX26",
+                    "id_number": "EMP-100001",
                 },
             )
             assert login_resp.status_code == 503

@@ -74,7 +74,8 @@ The repository is already configured for cloud deployment:
 | `JWT_SECRET_KEY` | `<strong-random-32+-char-secret>` | Secret — generate via Render or `openssl rand -hex 32` |
 | `CORS_ORIGINS` | `https://<your-vercel-domain>.vercel.app` | Exact Vercel URL (update after Vercel deploy if needed) |
 | `ALLOW_DEMO_LOGIN_HINTS` | `false` | Always keep `false` in production |
-| `SEED_DEMO_USERS` | `false` | Always keep `false` in production (use issued access codes instead) |
+| `SEED_DEMO_USERS` | `false` | Always keep `false` in production (use issued ID numbers instead) |
+| `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` / `SUPER_ADMIN_ID` | `<your-email>` / `<strong-password>` / `SA-123456` | Provisions initial Super Admin at startup only if none exists |
 | `SEED_SAMPLE_KB` | `true` | Seeds sample IT runbooks into shared knowledge |
 | `ENABLE_GRIDFS_BACKUP` | `true` | Backs up uploaded documents in MongoDB GridFS |
 | `LLM_PROVIDER` | `gemini` | Primary LLM provider (`gemini-3.8-flash`) |

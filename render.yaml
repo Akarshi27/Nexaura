@@ -99,6 +99,12 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+      - key: SUPER_ADMIN_EMAIL
+        sync: false
+      - key: SUPER_ADMIN_PASSWORD
+        sync: false
+      - key: SUPER_ADMIN_ID
+        sync: false
       - key: DEV_DEMO_REVEAL_PIN
         sync: false
       - key: DEMO_EMP_ALEX_PASSWORD
@@ -111,15 +117,15 @@ services:
         sync: false
       - key: DEMO_SA_PASSWORD
         sync: false
-      - key: DEMO_EMP_ALEX_CODE
+      - key: DEMO_EMP_ALEX_ID
         sync: false
-      - key: DEMO_EMP_MAYA_CODE
+      - key: DEMO_EMP_MAYA_ID
         sync: false
-      - key: DEMO_ENG_JORDAN_CODE
+      - key: DEMO_ENG_JORDAN_ID
         sync: false
-      - key: DEMO_ADM_SAM_CODE
+      - key: DEMO_ADM_SAM_ID
         sync: false
-      - key: DEMO_SA_CODE
+      - key: DEMO_SA_ID
         sync: false
     # Optional for paid Render plans with persistent disk (recommended for zero re-indexing on restart):
     # disk:

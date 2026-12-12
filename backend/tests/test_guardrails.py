@@ -150,9 +150,9 @@ def test_abuse_length_and_rate_limits_on_chat_and_login(
         assert limited.json()["code"] == "RATE_LIMITED"
 
         # Login rate limit
-        assert client.post("/api/auth/login", json={"email": "alex.rivera@northstar.example", "password": "wrong-password", "access_code": "EMP-ALEX26"}).status_code == 401
-        assert client.post("/api/auth/login", json={"email": "alex.rivera@northstar.example", "password": "wrong-password", "access_code": "EMP-ALEX26"}).status_code == 401
-        login_limited = client.post("/api/auth/login", json={"email": "alex.rivera@northstar.example", "password": "wrong-password", "access_code": "EMP-ALEX26"})
+        assert client.post("/api/auth/login", json={"email": "alex.rivera@northstar.example", "password": "wrong-password", "id_number": "EMP-100001"}).status_code == 401
+        assert client.post("/api/auth/login", json={"email": "alex.rivera@northstar.example", "password": "wrong-password", "id_number": "EMP-100001"}).status_code == 401
+        login_limited = client.post("/api/auth/login", json={"email": "alex.rivera@northstar.example", "password": "wrong-password", "id_number": "EMP-100001"})
         assert login_limited.status_code == 429
         assert get_db().audit_events.count_documents({"event_type": "guardrail.rate_limited"}) >= 2
     finally:

@@ -1,10 +1,16 @@
-"""Phase 5 tests for 4-role RBAC matrix, personal access codes, reissue, and ticket permissions."""
+"""Phase 5 & ID-number tests: 4-role RBAC, 6-digit personal ID numbers, backfill, and startup super admin."""
 
+import logging
+import re
+
+import pytest
 from fastapi.testclient import TestClient
 
-from app.auth.seed import get_demo_seed_users
+from app.auth.seed import ensure_startup_super_admin, get_demo_seed_users
 from app.core.config import get_settings
 from app.core.database import get_db
+
+ID_SIX_DIGIT_RE = re.compile(r"^(SA|ADM|SUP|EMP)-\d{6}$")
 
 
 def test_unauthenticated_requests_rejected(client: TestClient) -> None:
@@ -14,41 +20,41 @@ def test_unauthenticated_requests_rejected(client: TestClient) -> None:
     assert client.get("/api/admin/users").status_code == 401
 
 
-def test_invalid_login_and_wrong_access_code_rejected(client: TestClient) -> None:
+def test_invalid_login_and_wrong_id_number_rejected(client: TestClient) -> None:
     demo = {u["user_id"]: u for u in get_demo_seed_users()}
     alex_pw = demo["usr-emp-alex"]["demo_password"]
 
     # Wrong password -> generic error
     resp = client.post(
         "/api/auth/login",
-        json={"email": "alex.rivera@northstar.example", "password": "wrong-password", "access_code": "EMP-ALEX26"},
+        json={"email": "alex.rivera@northstar.example", "password": "wrong-password", "id_number": "EMP-100001"},
     )
     assert resp.status_code == 401
     assert resp.json()["code"] == "INVALID_CREDENTIALS"
 
-    # Right password, someone else's access code -> specific error
-    other_code = client.post(
+    # Right password, someone else's ID number -> specific error
+    other_id = client.post(
         "/api/auth/login",
         json={
             "email": "alex.rivera@northstar.example",
             "password": alex_pw,
-            "access_code": demo["usr-emp-maya"]["demo_access_code"],
+            "id_number": demo["usr-emp-maya"]["demo_id_number"],
         },
     )
-    assert other_code.status_code == 403
-    assert other_code.json()["message"] == "This is not your access code."
+    assert other_id.status_code == 403
+    assert other_id.json()["message"] == "This is not your ID number."
 
-    # Right password, wrong role prefix code -> specific error
+    # Right password, wrong role prefix / non-matching ID -> specific error
     role_mismatch = client.post(
         "/api/auth/login",
         json={
             "email": "alex.rivera@northstar.example",
             "password": alex_pw,
-            "access_code": demo["usr-adm-sam"]["demo_access_code"],
+            "id_number": demo["usr-adm-sam"]["demo_id_number"],
         },
     )
     assert role_mismatch.status_code == 403
-    assert role_mismatch.json()["message"] == "This is not your access code."
+    assert role_mismatch.json()["message"] == "This is not your ID number."
 
 
 def test_rbac_four_roles_matrix_and_queue_isolation(
@@ -83,27 +89,27 @@ def test_rbac_four_roles_matrix_and_queue_isolation(
     )
     assert promote_to_admin.status_code == 403
 
-    issue_admin_code = client.post(
-        "/api/admin/access-codes",
-        json={"role": "admin"},
+    issue_admin_id = client.post(
+        "/api/admin/id-numbers",
+        json={"role": "admin", "assigned_email": "new.admin1@northstar.example"},
         headers=admin_headers,
     )
-    assert issue_admin_code.status_code == 403
+    assert issue_admin_id.status_code == 403
 
     reissue_admin = client.post(
-        "/api/admin/users/usr-adm-sam/reissue-code",
+        "/api/admin/users/usr-adm-sam/reissue-id",
         headers=admin_headers,
     )
     assert reissue_admin.status_code == 403
 
-    # 4. Super Admin CAN manage admins and issue ADM- / SA- codes
+    # 4. Super Admin CAN manage admins and issue ADM- / SA- 6-digit ID numbers
     sa_issue = client.post(
-        "/api/admin/access-codes",
-        json={"role": "admin"},
+        "/api/admin/id-numbers",
+        json={"role": "admin", "assigned_email": "new.admin1@northstar.example"},
         headers=super_admin_headers,
     )
     assert sa_issue.status_code == 200
-    assert sa_issue.json()["plaintext_code"].startswith("ADM-")
+    assert re.match(r"^ADM-\d{6}$", sa_issue.json()["plaintext_id_number"])
 
     # 5. Engineer queue isolation & take-for-self rule
     # Security Operations ticket is outside Jordan's queues -> Jordan gets 403
@@ -173,53 +179,71 @@ def test_rbac_four_roles_matrix_and_queue_isolation(
     assert closed.json()["status"] == "Closed"
 
 
-def test_signup_requires_unused_code_reissue_and_demo_pin_reveal(
+def test_signup_requires_unused_id_reissue_backfill_and_demo_pin_reveal(
     client: TestClient,
     admin_headers: dict,
 ) -> None:
-    # Signup with invalid/missing code rejected
-    no_code = client.post(
+    # Signup with invalid/non-existent ID rejected
+    no_id = client.post(
         "/api/auth/signup",
         json={
             "full_name": "Priya Nair",
             "email": "priya.nair@northstar.example",
             "password": "StrongPass!2026",
-            "access_code": "EMP-NOPE00",
+            "id_number": "EMP-999999",
         },
     )
-    assert no_code.status_code == 403
+    assert no_id.status_code == 403
 
-    # Admin issues an unused SUP- invite code for a new engineer
+    # Admin issues an unused SUP-<6 digits> ID bound to Priya's new email
     issued = client.post(
-        "/api/admin/access-codes",
-        json={"role": "support_engineer", "assigned_queues": ["Network Operations"]},
+        "/api/admin/id-numbers",
+        json={
+            "role": "support_engineer",
+            "assigned_email": "priya.nair@northstar.example",
+            "assigned_queues": ["Network Operations"],
+        },
         headers=admin_headers,
     )
     assert issued.status_code == 200
-    sup_code = issued.json()["plaintext_code"]
-    assert sup_code.startswith("SUP-")
+    sup_id = issued.json()["plaintext_id_number"]
+    assert re.match(r"^SUP-\d{6}$", sup_id)
+    assert ID_SIX_DIGIT_RE.match(sup_id)
 
-    # Plaintext code must NOT be stored in DB
+    # Plaintext ID must NOT be stored in DB
     db = get_db()
-    code_doc = db.access_codes.find_one({"code_id": issued.json()["code_id"]})
-    assert code_doc is not None
-    assert sup_code not in str(code_doc)
+    id_doc = db.id_numbers.find_one({"record_id": issued.json()["record_id"]})
+    assert id_doc is not None
+    assert sup_id not in str(id_doc)
+
+    # Signing up under a different email with Priya's ID fails with "This is not your ID number."
+    wrong_email = client.post(
+        "/api/auth/signup",
+        json={
+            "full_name": "Other User",
+            "email": "other.user@northstar.example",
+            "password": "StrongPass!2026",
+            "id_number": sup_id,
+        },
+    )
+    assert wrong_email.status_code == 403
+    assert wrong_email.json()["message"] == "This is not your ID number."
 
     # Weak password rejected
     weak = client.post(
         "/api/auth/signup",
-        json={"full_name": "New User", "email": "new.user@northstar.example", "password": "weak", "access_code": sup_code},
+        json={"full_name": "Priya Nair", "email": "priya.nair@northstar.example", "password": "weak", "id_number": sup_id},
     )
     assert weak.status_code in {400, 422}
 
-    # Valid signup succeeds and code decides role + queues
+    # Valid signup succeeds and ID decides role + queues
     ok = client.post(
         "/api/auth/signup",
         json={
             "full_name": "Priya Nair",
             "email": "priya.nair@northstar.example",
             "password": "StrongPass!2026",
-            "access_code": sup_code,
+            "id_number": sup_id,
         },
     )
     assert ok.status_code == 200
@@ -227,37 +251,77 @@ def test_signup_requires_unused_code_reissue_and_demo_pin_reveal(
     assert ok.json()["user"]["assigned_queues"] == ["Network Operations"]
     new_user_id = ok.json()["user"]["user_id"]
 
-    # Reusing already-used signup code fails
+    # Reusing already-registered ID fails
     reuse = client.post(
         "/api/auth/signup",
         json={
-            "full_name": "Other User",
-            "email": "other.user@northstar.example",
+            "full_name": "Priya Clone",
+            "email": "priya.nair@northstar.example",
             "password": "StrongPass!2026",
-            "access_code": sup_code,
+            "id_number": sup_id,
         },
     )
-    assert reuse.status_code == 403
+    assert reuse.status_code in {403, 409}
 
-    # Reissue code revokes old code and enables new code
-    reissued = client.post(f"/api/admin/users/{new_user_id}/reissue-code", headers=admin_headers)
+    # Issuing a new ID for an existing user's email directly returns 409 (use Reissue/Backfill instead)
+    dup_issue = client.post(
+        "/api/admin/id-numbers",
+        json={"role": "employee", "assigned_email": "priya.nair@northstar.example"},
+        headers=admin_headers,
+    )
+    assert dup_issue.status_code == 409
+
+    # Reissue ID revokes old ID and enables new 6-digit ID
+    reissued = client.post(f"/api/admin/users/{new_user_id}/reissue-id", headers=admin_headers)
     assert reissued.status_code == 200
-    new_code = reissued.json()["plaintext_code"]
-    assert new_code != sup_code
+    new_id = reissued.json()["plaintext_id_number"]
+    assert new_id != sup_id
+    assert re.match(r"^SUP-\d{6}$", new_id)
 
     old_login = client.post(
         "/api/auth/login",
-        json={"email": "priya.nair@northstar.example", "password": "StrongPass!2026", "access_code": sup_code},
+        json={"email": "priya.nair@northstar.example", "password": "StrongPass!2026", "id_number": sup_id},
     )
     assert old_login.status_code == 403
+    assert old_login.json()["message"] == "This is not your ID number."
 
     new_login = client.post(
         "/api/auth/login",
-        json={"email": "priya.nair@northstar.example", "password": "StrongPass!2026", "access_code": new_code},
+        json={"email": "priya.nair@northstar.example", "password": "StrongPass!2026", "id_number": new_id},
     )
     assert new_login.status_code == 200
 
-    # Demo reveal PIN check includes access_code in dev mode when configured
+    # Existing user missing an ID number receives one via backfill
+    legacy_uid = "usr-emp-legacy01"
+    db.users.insert_one(
+        {
+            "user_id": legacy_uid,
+            "email": "legacy.emp@northstar.example",
+            "full_name": "Legacy Employee",
+            "department": "Operations",
+            "role": "employee",
+            "assigned_queues": [],
+            "password_hash": db.users.find_one({"user_id": new_user_id})["password_hash"],
+            "is_active": True,
+            "created_at": "2026-01-01T00:00:00Z",
+        }
+    )
+    backfill = client.post("/api/admin/id-numbers/backfill", headers=admin_headers)
+    assert backfill.status_code == 200
+    backfilled = [b for b in backfill.json() if b["assigned_user_id"] == legacy_uid]
+    assert len(backfilled) == 1
+    assert re.match(r"^EMP-\d{6}$", backfilled[0]["plaintext_id_number"])
+    legacy_login = client.post(
+        "/api/auth/login",
+        json={
+            "email": "legacy.emp@northstar.example",
+            "password": "StrongPass!2026",
+            "id_number": backfilled[0]["plaintext_id_number"],
+        },
+    )
+    assert legacy_login.status_code == 200
+
+    # Demo reveal PIN check includes id_number in dev mode when configured
     pin = get_settings().dev_demo_reveal_pin
     assert pin
     bad_pin = client.post(
@@ -272,4 +336,80 @@ def test_signup_requires_unused_code_reissue_and_demo_pin_reveal(
     )
     assert good_pin.status_code == 200
     assert good_pin.json()["email"] == "alex.rivera@northstar.example"
-    assert good_pin.json()["access_code"] == "EMP-ALEX26"
+    assert good_pin.json()["id_number"] == "EMP-100001"
+
+
+def test_startup_super_admin_provisioning_rules(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    db = get_db()
+    sa_filter = {"role": "super_admin"}
+    saved_sa_users = list(db.users.find(sa_filter, {"_id": 0}))
+    saved_sa_ids = list(db.id_numbers.find({"role": "super_admin"}, {"_id": 0}))
+
+    secret_pw = "RootStartup!2026"
+    secret_id = "SA-774411"
+    try:
+        # Remove existing super_admin records to test initial provisioning from empty DB
+        db.users.delete_many(sa_filter)
+        db.id_numbers.delete_many({"role": "super_admin"})
+
+        # 1. Weak password or bad SA-6-digit ID skipped safely without crashing
+        monkeypatch.setenv("SUPER_ADMIN_EMAIL", "founder@northstar.example")
+        monkeypatch.setenv("SUPER_ADMIN_PASSWORD", "weak")
+        monkeypatch.setenv("SUPER_ADMIN_ID", "SA-BAD")
+        get_settings.cache_clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_startup_super_admin(db) is False
+        assert db.users.find_one(sa_filter) is None
+
+        # 2. If email already belongs to an employee account, NEVER promote and log a warning without secrets
+        monkeypatch.setenv("SUPER_ADMIN_EMAIL", "alex.rivera@northstar.example")
+        monkeypatch.setenv("SUPER_ADMIN_PASSWORD", secret_pw)
+        monkeypatch.setenv("SUPER_ADMIN_ID", secret_id)
+        get_settings.cache_clear()
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_startup_super_admin(db) is False
+        assert db.users.find_one({"email": "alex.rivera@northstar.example"})["role"] == "employee"
+        assert "already has an existing account" in caplog.text
+        assert secret_pw not in caplog.text
+        assert secret_id not in caplog.text
+
+        # 3. Valid new email + strong password + SA-###### ID provisions super admin cleanly
+        monkeypatch.setenv("SUPER_ADMIN_EMAIL", "founder.sa@northstar.example")
+        monkeypatch.setenv("SUPER_ADMIN_PASSWORD", secret_pw)
+        monkeypatch.setenv("SUPER_ADMIN_ID", secret_id)
+        get_settings.cache_clear()
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            assert ensure_startup_super_admin(db) is True
+        created = db.users.find_one({"email": "founder.sa@northstar.example"})
+        assert created is not None
+        assert created["role"] == "super_admin"
+        assert created["id_number_hint"] == "SA-****11"
+        assert secret_pw not in caplog.text
+        assert secret_id not in caplog.text
+
+        # 4. Never overwrite existing super admin when env changes; and app starts cleanly when empty
+        monkeypatch.setenv("SUPER_ADMIN_EMAIL", "other.sa@northstar.example")
+        monkeypatch.setenv("SUPER_ADMIN_PASSWORD", "OtherPass!2026")
+        monkeypatch.setenv("SUPER_ADMIN_ID", "SA-889900")
+        get_settings.cache_clear()
+        assert ensure_startup_super_admin(db) is False
+        assert db.users.find_one({"email": "other.sa@northstar.example"}) is None
+
+        monkeypatch.setenv("SUPER_ADMIN_EMAIL", "")
+        monkeypatch.setenv("SUPER_ADMIN_PASSWORD", "")
+        monkeypatch.setenv("SUPER_ADMIN_ID", "")
+        get_settings.cache_clear()
+        assert ensure_startup_super_admin(db) is False
+    finally:
+        db.users.delete_many(sa_filter)
+        db.id_numbers.delete_many({"role": "super_admin"})
+        if saved_sa_users:
+            db.users.insert_many(saved_sa_users)
+        if saved_sa_ids:
+            db.id_numbers.insert_many(saved_sa_ids)
+        get_settings.cache_clear()

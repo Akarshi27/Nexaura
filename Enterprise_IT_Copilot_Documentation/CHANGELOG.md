@@ -36,6 +36,16 @@
 
 ## Implementation entries
 
+### 2026-12-13 — 6-Digit Personal ID Numbers & Startup Super Admin Provisioning
+- **Status:** Verified
+- **Summary:**
+  1. **Personal ID Numbers (replaces access codes):** Enforced unique 6-digit personal IDs matching `^(SA|ADM|SUP|EMP)-\d{6}$` across backend (`backend/app/auth/id_numbers.py`, `id_numbers` MongoDB collection, `id_number_hash` / `id_number_hint` on `users`), API routes (`/api/admin/id-numbers`, `/api/admin/users/{id}/reissue-id`, `/api/admin/id-numbers/backfill`), auth errors (`"This is not your ID number."` on right password + wrong ID), frontend (`LoginView.tsx`, `AdminView.tsx`, `services/api.ts`, `types/api.ts`), docs, and tests. Admins must specify a new user's email when issuing an ID; employees/engineers sign up once with that email and ID; admins can only issue/manage employees and engineers while `super_admin` issues/manages admins; existing users missing an ID receive one via `Issue ID` / `Reissue ID` / `Backfill missing IDs`.
+  2. **Startup Super Admin (`SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, `SUPER_ADMIN_ID`):** Added `ensure_startup_super_admin()` on application startup (`backend/app/main.py` & `backend/app/auth/seed.py`) to provision an initial `super_admin` only if none exists and all three values are valid (normal password rules + `SA-######`), never promoting an existing non-super-admin email (logs warning instead), never overwriting an existing super admin, never logging passwords or IDs, and starting cleanly when env vars are empty.
+- **Files added:** `backend/app/auth/id_numbers.py`
+- **Files removed:** `backend/app/auth/access_codes.py`
+- **Files modified:** `.env.example`, `render.yaml`, `README.md`, `DEPLOYMENT.md`, `backend/app/core/config.py`, `backend/app/core/database.py`, `backend/app/core/logging.py`, `backend/app/models/schemas.py`, `backend/app/auth/security.py`, `backend/app/auth/seed.py`, `backend/app/api/auth.py`, `backend/app/api/admin.py`, `backend/app/main.py`, `backend/scripts/run_eval.py`, `backend/tests/conftest.py`, `backend/tests/test_auth_rbac.py`, `backend/tests/test_deployment_and_persistence.py`, `backend/tests/test_guardrails.py`, `frontend/src/types/api.ts`, `frontend/src/services/api.ts`, `frontend/src/features/auth/LoginView.tsx`, `frontend/src/features/admin/AdminView.tsx`, `frontend/src/App.test.tsx`, `Enterprise_IT_Copilot_Documentation/CHANGELOG.md`
+- **Tests:** `ruff check app` (`All checks passed!`), `pytest -v` (`42 passed` in 158.30s), `npm test` (`9 passed` across 2 files), `npm run build` (`tsc -b && vite build` 0 errors).
+
 ### 2026-12-12 — Phase 6: Notifications, SLA, Feedback & Gaps, Analytics, Engineer AI Assist, Screenshots & Prod Hardening
 - **Status:** Verified
 - **Summary:** Implemented all seven Phase 6 production features and automated acceptance checks:

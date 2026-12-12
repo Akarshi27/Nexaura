@@ -28,15 +28,15 @@ export interface UserPublic {
   department: string;
   role: Role;
   assigned_queues?: string[];
-  access_code_hint?: string | null;
+  id_number_hint?: string | null;
   is_active: boolean;
   created_at: string;
 }
 
-export interface AccessCodeSummary {
-  code_id: string;
+export interface IdNumberSummary {
+  record_id: string;
   role: Role;
-  code_hint: string;
+  id_hint: string;
   status: string;
   assigned_user_id?: string | null;
   assigned_email?: string | null;
@@ -45,8 +45,8 @@ export interface AccessCodeSummary {
   used_at?: string | null;
 }
 
-export interface AccessCodeIssuedResponse extends AccessCodeSummary {
-  plaintext_code: string;
+export interface IdNumberIssuedResponse extends IdNumberSummary {
+  plaintext_id_number: string;
 }
 
 export interface TokenResponse {

@@ -1,24 +1,24 @@
-"""Admin and Super Admin endpoints for user/access-code governance, audit inspection, and system status."""
+"""Admin and Super Admin endpoints for user/ID-number governance, audit inspection, and system status."""
 
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, Query
 
 from app.agents.llm import llm_adapter
-from app.auth.access_codes import (
-    backfill_missing_access_codes,
-    issue_access_code,
-    reissue_user_access_code,
+from app.auth.id_numbers import (
+    backfill_missing_id_numbers,
+    issue_id_number,
+    reissue_user_id_number,
 )
-from app.auth.security import require_roles
+from app.auth.security import is_valid_email, require_roles
 from app.core.config import get_settings
 from app.core.database import check_mongo_health, get_db
 from app.core.errors import AppError
 from app.models.schemas import (
-    AccessCodeIssueRequest,
-    AccessCodeIssuedResponse,
-    AccessCodeSummary,
     AuditEvent,
+    IdNumberIssuedResponse,
+    IdNumberIssueRequest,
+    IdNumberSummary,
     KnowledgeGapEntry,
     Role,
     RoleUpdateRequest,
@@ -57,7 +57,7 @@ async def list_users(
             department=d["department"],
             role=Role(d["role"]),
             assigned_queues=d.get("assigned_queues", []),
-            access_code_hint=d.get("access_code_hint"),
+            id_number_hint=d.get("id_number_hint"),
             is_active=d.get("is_active", True),
             created_at=d["created_at"],
         )
@@ -101,27 +101,27 @@ async def update_user_role(
         department=updated["department"],
         role=Role(updated["role"]),
         assigned_queues=updated.get("assigned_queues", []),
-        access_code_hint=updated.get("access_code_hint"),
+        id_number_hint=updated.get("id_number_hint"),
         is_active=updated.get("is_active", True),
         created_at=updated["created_at"],
     )
 
 
-@router.get("/access-codes", response_model=List[AccessCodeSummary])
-async def list_access_codes(
+@router.get("/id-numbers", response_model=List[IdNumberSummary])
+async def list_id_numbers(
     current_admin: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
-) -> List[AccessCodeSummary]:
-    """List issued access codes (hashes never exposed; admins see employee/engineer codes only)."""
+) -> List[IdNumberSummary]:
+    """List issued ID numbers (hashes never exposed; admins see employee/engineer IDs only)."""
     db = get_db()
     query: Dict[str, Any] = {}
     if current_admin.role == Role.ADMIN:
         query["role"] = {"$in": [Role.EMPLOYEE.value, Role.SUPPORT_ENGINEER.value]}
-    docs = db.access_codes.find(query).sort("created_at", -1)
+    docs = db.id_numbers.find(query).sort("created_at", -1)
     return [
-        AccessCodeSummary(
-            code_id=d["code_id"],
+        IdNumberSummary(
+            record_id=d["record_id"],
             role=Role(d["role"]),
-            code_hint=d["code_hint"],
+            id_hint=d["id_hint"],
             status=d["status"],
             assigned_user_id=d.get("assigned_user_id"),
             assigned_email=d.get("assigned_email"),
@@ -133,54 +133,54 @@ async def list_access_codes(
     ]
 
 
-@router.post("/access-codes", response_model=AccessCodeIssuedResponse)
-async def create_access_code(
-    payload: AccessCodeIssueRequest,
+@router.post("/id-numbers", response_model=IdNumberIssuedResponse)
+async def create_id_number(
+    payload: IdNumberIssueRequest,
     current_admin: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
-) -> AccessCodeIssuedResponse:
-    """Issue a new single-use signup access code (plaintext returned once)."""
+) -> IdNumberIssuedResponse:
+    """Issue a single-use <ROLE>-<6 digits> ID number for a new user's email (plaintext returned once)."""
     _require_can_manage_role(current_admin, payload.role, payload.role)
-    return issue_access_code(
+    email_norm = payload.assigned_email.strip().lower()
+    if not is_valid_email(email_norm):
+        raise AppError(400, "INVALID_EMAIL", "Please provide a valid email address for the new user.")
+    db = get_db()
+    if db.users.find_one({"email": email_norm}):
+        raise AppError(
+            409,
+            "EMAIL_EXISTS",
+            "An account with this email already exists. Use Reissue ID or Backfill for existing users.",
+        )
+    return issue_id_number(
         role=payload.role,
         actor=current_admin,
-        assigned_email=payload.assigned_email,
+        assigned_email=email_norm,
         assigned_queues=payload.assigned_queues,
         status="unused",
+        db=db,
     )
 
 
-@router.post("/users/{user_id}/reissue-code", response_model=AccessCodeIssuedResponse)
-async def reissue_code_for_user(
+@router.post("/users/{user_id}/reissue-id", response_model=IdNumberIssuedResponse)
+async def reissue_id_for_user(
     user_id: str,
     current_admin: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
-) -> AccessCodeIssuedResponse:
-    """Revoke existing code and issue a new personal access code for a user (plaintext shown once)."""
+) -> IdNumberIssuedResponse:
+    """Issue a personal ID number (or revoke existing active ID and issue a new one) for an existing user."""
     db = get_db()
     target = db.users.find_one({"user_id": user_id})
     if not target:
         raise AppError(404, "USER_NOT_FOUND", "User not found.")
     _require_can_manage_role(current_admin, Role(target["role"]))
-    return reissue_user_access_code(target_user_id=user_id, actor=current_admin, db=db)
+    return reissue_user_id_number(target_user_id=user_id, actor=current_admin, db=db)
 
 
-@router.post("/access-codes/backfill", response_model=List[AccessCodeIssuedResponse])
-async def backfill_codes(
+@router.post("/id-numbers/backfill", response_model=List[IdNumberIssuedResponse])
+async def backfill_ids(
     current_admin: UserPublic = Depends(require_roles(Role.ADMIN, Role.SUPER_ADMIN)),
-) -> List[AccessCodeIssuedResponse]:
-    """One-time issuance of personal access codes for legacy DB users missing one."""
-    db = get_db()
-    if current_admin.role == Role.ADMIN:
-        # Admins may only backfill employees and engineers
-        issued: List[AccessCodeIssuedResponse] = []
-        for u in db.users.find(
-            {
-                "role": {"$in": [Role.EMPLOYEE.value, Role.SUPPORT_ENGINEER.value]},
-                "$or": [{"access_code_hash": {"$exists": False}}, {"access_code_hash": ""}],
-            }
-        ):
-            issued.append(reissue_user_access_code(target_user_id=u["user_id"], actor=current_admin, db=db))
-        return issued
-    return backfill_missing_access_codes(actor=current_admin, db=db)
+) -> List[IdNumberIssuedResponse]:
+    """One-time issuance of personal ID numbers for existing DB users missing one."""
+    allowed = [Role.EMPLOYEE, Role.SUPPORT_ENGINEER] if current_admin.role == Role.ADMIN else None
+    return backfill_missing_id_numbers(actor=current_admin, allowed_roles=allowed)
 
 
 @router.get("/audit-events", response_model=List[AuditEvent])

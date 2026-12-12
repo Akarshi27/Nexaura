@@ -98,18 +98,23 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_use_tls: bool = True
 
-    # Demo credentials & personal access codes (must come from env vars; empty in source code)
+    # Startup super admin provisioning (must come from env vars; empty in source code)
+    super_admin_email: str = ""
+    super_admin_password: str = ""
+    super_admin_id: str = ""
+
+    # Demo credentials & personal ID numbers (must come from env vars; empty in source code)
     dev_demo_reveal_pin: str = ""
     demo_emp_alex_password: str = ""
     demo_emp_maya_password: str = ""
     demo_eng_jordan_password: str = ""
     demo_adm_sam_password: str = ""
     demo_sa_password: str = ""
-    demo_emp_alex_code: str = ""
-    demo_emp_maya_code: str = ""
-    demo_eng_jordan_code: str = ""
-    demo_adm_sam_code: str = ""
-    demo_sa_code: str = ""
+    demo_emp_alex_id: str = ""
+    demo_emp_maya_id: str = ""
+    demo_eng_jordan_id: str = ""
+    demo_adm_sam_id: str = ""
+    demo_sa_id: str = ""
 
     @property
     def is_production(self) -> bool:

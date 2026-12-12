@@ -96,7 +96,7 @@ describe('NEXAURA UI components', () => {
     render(<LoginView onLoginSuccess={vi.fn()} />);
     expect(screen.getByText(/Create your account/i)).toBeTruthy();
     expect(screen.getByText(/8\+ chars/i)).toBeTruthy();
-    expect(screen.getByLabelText(/Access code/i)).toBeTruthy();
+    expect(screen.getByLabelText(/ID number/i)).toBeTruthy();
     expect(screen.getByText(/Already have an account\?/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Sign in/i }));
@@ -219,7 +219,7 @@ describe('NEXAURA UI components', () => {
         audit_events: 10,
       },
     });
-    vi.spyOn(api, 'listAccessCodes').mockResolvedValueOnce([]);
+    vi.spyOn(api, 'listIdNumbers').mockResolvedValueOnce([]);
     vi.spyOn(api, 'getAdminAnalytics').mockResolvedValueOnce({
       total_tickets: 3,
       volume_over_time: [{ date: '2026-12-10', count: 3 }],

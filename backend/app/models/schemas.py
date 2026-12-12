@@ -79,7 +79,7 @@ class UserPublic(BaseModel):
     department: str
     role: Role
     assigned_queues: List[str] = Field(default_factory=list)
-    access_code_hint: Optional[str] = None
+    id_number_hint: Optional[str] = None
     is_active: bool = True
     created_at: str
 
@@ -87,14 +87,14 @@ class UserPublic(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=200)
     password: str = Field(..., min_length=4, max_length=200)
-    access_code: str = Field(..., min_length=4, max_length=32)
+    id_number: str = Field(..., min_length=4, max_length=32)
 
 
 class SignupRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=100)
     email: str = Field(..., min_length=5, max_length=200)
     password: str = Field(..., min_length=8, max_length=128)
-    access_code: str = Field(..., min_length=4, max_length=32)
+    id_number: str = Field(..., min_length=4, max_length=32)
     department: str = Field(default="General", min_length=2, max_length=100)
 
 
@@ -109,16 +109,16 @@ class RoleUpdateRequest(BaseModel):
     assigned_queues: Optional[List[str]] = None
 
 
-class AccessCodeIssueRequest(BaseModel):
+class IdNumberIssueRequest(BaseModel):
     role: Role
-    assigned_email: Optional[str] = None
+    assigned_email: str = Field(..., min_length=5, max_length=200)
     assigned_queues: List[str] = Field(default_factory=list)
 
 
-class AccessCodeSummary(BaseModel):
-    code_id: str
+class IdNumberSummary(BaseModel):
+    record_id: str
     role: Role
-    code_hint: str
+    id_hint: str
     status: str  # unused, active, revoked
     assigned_user_id: Optional[str] = None
     assigned_email: Optional[str] = None
@@ -127,8 +127,8 @@ class AccessCodeSummary(BaseModel):
     used_at: Optional[str] = None
 
 
-class AccessCodeIssuedResponse(AccessCodeSummary):
-    plaintext_code: str
+class IdNumberIssuedResponse(IdNumberSummary):
+    plaintext_id_number: str
 
 
 class SourceReference(BaseModel):
