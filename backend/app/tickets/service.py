@@ -1,5 +1,6 @@
 """Deterministic ticket management service with transition validation and duplicate prevention."""
 
+import re
 import uuid
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -65,39 +66,53 @@ CATEGORY_QUEUE_MAP: Dict[IssueCategory, str] = {
     IssueCategory.HARDWARE: "End User Computing",
     IssueCategory.SOFTWARE: "Enterprise Applications",
     IssueCategory.IDENTITY_ACCESS: "Identity & Access Management",
+    IssueCategory.SECURITY: "Security Operations",
     IssueCategory.KNOWLEDGE_GENERAL: "IT Service Desk",
     IssueCategory.UNKNOWN: "IT Service Desk",
 }
+
+
+_STOP_TOKENS = {"the", "and", "for", "with", "that", "this", "from", "not", "issue", "help", "cannot", "unable"}
+
+
+def _issue_tokens(text: str) -> Set[str]:
+    tokens = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+    return {t for t in tokens if len(t) > 2 and t not in _STOP_TOKENS}
+
+
+def _is_same_issue(existing_title: str, existing_desc: str, new_title: str, new_desc: str) -> bool:
+    existing_toks = _issue_tokens(f"{existing_title} {existing_desc}")
+    new_toks = _issue_tokens(f"{new_title} {new_desc}")
+    if not existing_toks or not new_toks:
+        return True
+    overlap = len(existing_toks & new_toks)
+    smaller = min(len(existing_toks), len(new_toks))
+    return (overlap / smaller) >= 0.25
 
 
 def find_active_duplicate_ticket(
     requester_id: str,
     category: IssueCategory,
     conversation_id: Optional[str] = None,
+    title: str = "",
+    description: str = "",
     db: Optional[Database] = None,
 ) -> Optional[TicketModel]:
-    """Check if an active ticket already exists for this conversation or same user+category."""
+    """Find an active ticket only for the same conversation and same issue (never merges security)."""
+    if category == IssueCategory.SECURITY or not conversation_id:
+        return None
     target_db = db if db is not None else get_db()
-    if conversation_id:
-        existing_conv = target_db.tickets.find_one(
-            {
-                "requester_id": requester_id,
-                "conversation_id": conversation_id,
-                "status": {"$in": list(ACTIVE_TICKET_STATUSES)},
-            }
-        )
-        if existing_conv:
-            return TicketModel(**{k: v for k, v in existing_conv.items() if k != "_id"})
-
-    existing_cat = target_db.tickets.find_one(
+    candidates = target_db.tickets.find(
         {
             "requester_id": requester_id,
+            "conversation_id": conversation_id,
             "category": category.value,
             "status": {"$in": list(ACTIVE_TICKET_STATUSES)},
         }
-    )
-    if existing_cat:
-        return TicketModel(**{k: v for k, v in existing_cat.items() if k != "_id"})
+    ).sort("updated_at", -1)
+    for doc in candidates:
+        if _is_same_issue(doc.get("title", ""), doc.get("description", ""), title, description):
+            return TicketModel(**{k: v for k, v in doc.items() if k != "_id"})
     return None
 
 
@@ -119,11 +134,22 @@ def create_or_update_ticket_for_issue(
             requester.user_id,
             payload.category,
             payload.conversation_id,
+            title=payload.title,
+            description=payload.description,
             db=target_db,
         )
         if existing:
             now = utc_now_iso()
             new_status = TicketStatus.ESCALATED if escalated else existing.status
+            # Take the higher priority (lower PRIORITY_ORDER number)
+            incoming_rank = PRIORITY_ORDER.get(payload.priority, 99)
+            existing_rank = PRIORITY_ORDER.get(existing.priority, 99)
+            final_priority = payload.priority if incoming_rank < existing_rank else existing.priority
+            priority_note = (
+                f" (priority raised from {existing.priority.value} to {final_priority.value})"
+                if final_priority != existing.priority
+                else ""
+            )
             history_entry = TicketHistoryEntry(
                 timestamp=now,
                 actor_id=requester.user_id,
@@ -131,7 +157,7 @@ def create_or_update_ticket_for_issue(
                 action="duplicate_ticket_merged",
                 from_status=existing.status,
                 to_status=new_status,
-                note=f"Appended follow-up evidence: {payload.description[:200]}",
+                note=f"Appended follow-up evidence{priority_note}: {payload.description[:200]}",
             )
             note = TicketNote(
                 note_id=f"NOTE-{uuid.uuid4().hex[:8].upper()}",
@@ -146,10 +172,15 @@ def create_or_update_ticket_for_issue(
             merged_diags = existing.diagnostic_evidence + (diagnostics or [])
             update_fields: dict = {
                 "status": new_status.value,
+                "priority": final_priority.value,
                 "updated_at": now,
                 "source_references": [s.model_dump() for s in merged_sources[-10:]],
                 "diagnostic_evidence": [d.model_dump() for d in merged_diags[-10:]],
             }
+            if final_priority != existing.priority and payload.priority_reason:
+                update_fields["priority_reason"] = payload.priority_reason
+            elif payload.priority_reason and not existing.priority_reason:
+                update_fields["priority_reason"] = payload.priority_reason
             if conversation_summary:
                 update_fields["conversation_summary"] = conversation_summary
             if escalation_reason:
@@ -186,6 +217,7 @@ def create_or_update_ticket_for_issue(
         description=payload.description.strip(),
         category=payload.category,
         priority=payload.priority,
+        priority_reason=payload.priority_reason,
         status=initial_status,
         requester_id=requester.user_id,
         requester_name=requester.full_name,

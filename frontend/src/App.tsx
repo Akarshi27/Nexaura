@@ -284,7 +284,7 @@ export function App() {
                         <div className="history-item-title">{item.title}</div>
                         <div className="history-item-meta">
                           <span>{item.category.replace('_', ' ')}</span>
-                          <span className="tabular">{item.urgency}</span>
+                          {item.urgency && <span className="tabular">{item.urgency}</span>}
                         </div>
                       </button>
                       <button

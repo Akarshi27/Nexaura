@@ -119,6 +119,7 @@ export function AdminView({ section }: AdminViewProps) {
                     <option value="hardware">Hardware</option>
                     <option value="software">Software</option>
                     <option value="identity_access">Identity & Access</option>
+                    <option value="security">Security</option>
                   </select>
                   <button type="submit" className="btn btn-primary btn-sm" disabled={!uploadFile}>
                     Upload & index
@@ -180,13 +181,21 @@ export function AdminView({ section }: AdminViewProps) {
                     <span className="badge badge-success">
                       MongoDB: {status.mongodb_connected ? 'Connected' : 'Unavailable'}
                     </span>
-                    <span className="badge">LLM Mode: {status.llm_provider} ({status.llm_model})</span>
+                    <span className="badge">
+                      LLM Provider: {status.llm_provider} ({status.llm_model})
+                    </span>
                     <span className="badge tabular">Users: {status.counts.users}</span>
                     <span className="badge tabular">Conversations: {status.counts.conversations}</span>
                     <span className="badge tabular">Tickets: {status.counts.tickets}</span>
                     <span className="badge tabular">Shared Docs: {status.counts.documents_shared}</span>
                     <span className="badge tabular">Private Uploads: {status.counts.documents_private}</span>
                   </div>
+                  {status.llm_last_error && (
+                    <div className="alert alert-warning" style={{ marginTop: 10, marginBottom: 0 }}>
+                      <strong>Last LLM Error{status.llm_last_error_at ? ` (${new Date(status.llm_last_error_at).toLocaleString()})` : ''}:</strong>{' '}
+                      {status.llm_last_error}
+                    </div>
+                  )}
                 </div>
               )}
 

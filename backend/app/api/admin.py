@@ -4,6 +4,7 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, Query
 
+from app.agents.llm import llm_adapter
 from app.auth.security import require_roles
 from app.core.config import get_settings
 from app.core.database import check_mongo_health, get_db
@@ -92,11 +93,15 @@ async def get_system_status(
     """Return operational summary for administrators."""
     db = get_db()
     settings = get_settings()
-    provider, _, model, _ = settings.resolve_llm_config()
+    provider, api_key, model, _ = settings.resolve_llm_config()
     return {
         "mongodb_connected": check_mongo_health(),
         "llm_provider": provider,
         "llm_model": model,
+        "llm_configured": bool(api_key) and provider != "deterministic",
+        "llm_last_error": llm_adapter.last_error,
+        "llm_last_error_at": llm_adapter.last_error_at,
+        "llm_last_success_at": llm_adapter.last_success_at,
         "counts": {
             "users": db.users.count_documents({}),
             "conversations": db.conversations.count_documents({}),

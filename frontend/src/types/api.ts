@@ -5,6 +5,7 @@ export type IssueCategory =
   | 'hardware'
   | 'software'
   | 'identity_access'
+  | 'security'
   | 'knowledge_general'
   | 'unknown';
 
@@ -117,6 +118,9 @@ export interface ConversationMessage {
   resolution_status?: string | null;
   escalation_reason?: string | null;
   evidence_warning?: string | null;
+  intent?: string | null;
+  priority_reason?: string | null;
+  offline_mode?: boolean;
 }
 
 export interface AttachedDocumentSummary {
@@ -134,7 +138,7 @@ export interface ConversationSummary {
   owner_user_id: string;
   title: string;
   category: IssueCategory;
-  urgency: Priority;
+  urgency?: Priority | null;
   workflow_status: string;
   selected_specialist?: string | null;
   ticket_id?: string | null;
@@ -192,6 +196,7 @@ export interface TicketModel {
   description: string;
   category: IssueCategory;
   priority: Priority;
+  priority_reason?: string | null;
   status: TicketStatus;
   requester_id: string;
   requester_name: string;
@@ -234,5 +239,9 @@ export interface SystemStatus {
   mongodb_connected: boolean;
   llm_provider: string;
   llm_model: string;
+  llm_configured?: boolean;
+  llm_last_error?: string | null;
+  llm_last_error_at?: string | null;
+  llm_last_success_at?: string | null;
   counts: Record<string, number>;
 }

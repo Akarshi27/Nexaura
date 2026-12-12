@@ -8,10 +8,11 @@ from typing import Any
 
 
 SENSITIVE_KEY_PATTERN = re.compile(
-    r"(password|passwd|secret|token|api_key|apikey|authorization|otp|mfa_code|recovery_code|mongodb_uri|connection_string)",
+    r"(password|passwd|secret|token|api_key|apikey|x-goog-api-key|authorization|otp|mfa_code|recovery_code|mongodb_uri|connection_string)",
     re.IGNORECASE,
 )
 BEARER_PATTERN = re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
+GOOGLE_API_KEY_PATTERN = re.compile(r"AIza[0-9A-Za-z\-_]{20,}")
 INLINE_SECRET_PATTERN = re.compile(
     r"(?i)\b(password|passwd|otp|mfa(?:\s+code)?|token|api_key|secret)\b\s*(?:[:=]|is)\s*([^\s,;]+)"
 )
@@ -21,6 +22,7 @@ MONGO_URI_CRED_PATTERN = re.compile(r"(mongodb(?:\+srv)?://[^:/\s]+:)([^@/\s]+)(
 def redact_text(value: str) -> str:
     """Redact bearer tokens, URI credentials, and inline credential patterns from free-form strings."""
     cleaned = BEARER_PATTERN.sub("Bearer [REDACTED]", value)
+    cleaned = GOOGLE_API_KEY_PATTERN.sub("[REDACTED_API_KEY]", cleaned)
     cleaned = MONGO_URI_CRED_PATTERN.sub(r"\1[REDACTED]\3", cleaned)
     cleaned = INLINE_SECRET_PATTERN.sub(lambda m: f"{m.group(1)} [REDACTED]", cleaned)
     return cleaned

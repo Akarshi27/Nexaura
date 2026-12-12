@@ -175,7 +175,9 @@ export function SupportChatView({
             {conversation && conversation.category !== 'unknown' && (
               <span className="badge badge-navy">{conversation.category.replace('_', ' ')}</span>
             )}
-            {conversation && <span className="badge tabular">{conversation.urgency}</span>}
+            {conversation && conversation.urgency && (
+              <span className="badge tabular">{conversation.urgency}</span>
+            )}
             {conversation && (
               <span className={statusBadgeClass(conversation.workflow_status)}>
                 {conversation.workflow_status.replace(/_/g, ' ')}
@@ -364,7 +366,7 @@ export function SupportChatView({
                 <span className="kv-key">Category</span>
                 <span>{conversation.category.replace(/_/g, ' ')}</span>
                 <span className="kv-key">Urgency</span>
-                <span className="tabular">{conversation.urgency}</span>
+                <span className="tabular">{conversation.urgency || 'None'}</span>
                 <span className="kv-key">Status</span>
                 <span>{conversation.workflow_status.replace(/_/g, ' ')}</span>
                 <span className="kv-key">Specialist</span>
@@ -391,6 +393,9 @@ export function SupportChatView({
                 <div className="composer-hint">No diagnostics run yet.</div>
               ) : (
                 <div className="evidence-list">
+                  <div className="composer-hint">
+                    Simulated check: passed = no problem found, failed = a problem was found, inconclusive or timeout = could not tell. Nothing on your real device is inspected.
+                  </div>
                   {conversation.latest_diagnostics.map((diag) => (
                     <div key={diag.request_id} className="diag-row">
                       <div className="evidence-head">
@@ -500,6 +505,9 @@ function MessageItem({ msg, user, decidingId, onDecision, onConfirmResolved, onO
                   <span className="badge">{msg.category.replace('_', ' ')}</span>
                 )}
                 {msg.urgency && <span className="badge tabular">{msg.urgency}</span>}
+                {msg.offline_mode && user.role !== 'employee' && (
+                  <span className="badge badge-warning">Offline mode</span>
+                )}
               </div>
               <span className="composer-hint tabular">{formatTime(msg.created_at)}</span>
             </div>
@@ -536,6 +544,9 @@ function MessageItem({ msg, user, decidingId, onDecision, onConfirmResolved, onO
             {msg.diagnostics.length > 0 && (
               <div>
                 <div className="section-subhead">Simulated Diagnostic Output</div>
+                <div className="composer-hint" style={{ marginBottom: 6 }}>
+                  Simulated check: passed = no problem found, failed = a problem was found, inconclusive or timeout = could not tell. Nothing on your real device is inspected.
+                </div>
                 <div className="evidence-list">
                   {msg.diagnostics.map((d) => (
                     <div key={d.request_id} className="diag-row">

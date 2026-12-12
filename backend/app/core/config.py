@@ -46,10 +46,12 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 480
 
-    llm_provider: str = "auto"
+    llm_provider: str = "gemini"
     llm_api_key: str = ""
     llm_model: str = ""
     llm_base_url: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_embedding_model: str = "gemini-embedding-2"
     llm_timeout_seconds: int = Field(default=20, ge=1, le=120)
     llm_max_retries: int = Field(default=1, ge=0, le=3)
 
@@ -61,7 +63,7 @@ class Settings(BaseSettings):
     chroma_persist_dir: str = "./backend/data/chroma_db"
     upload_storage_dir: str = "./backend/data/uploads"
     embedding_provider: str = "local_deterministic"
-    embedding_model: str = "all-MiniLM-L6-v2"
+    embedding_model: str = "gemini-embedding-2"
     rag_chunk_size: int = Field(default=700, ge=150, le=4000)
     rag_chunk_overlap: int = Field(default=120, ge=0, le=1000)
     rag_top_k: int = Field(default=5, ge=1, le=20)
@@ -134,18 +136,31 @@ class Settings(BaseSettings):
         """Return (provider, api_key, model, base_url)."""
         provider = self.llm_provider.lower().strip()
         if provider == "auto":
-            if self.llm_api_key:
-                provider = "openai"
+            if self.gemini_api_key:
+                provider = "gemini"
             elif self.groq_api_key:
                 provider = "groq"
             elif self.grok_api_key:
                 provider = "grok"
             elif self.openai_api_key:
                 provider = "openai"
-            elif self.gemini_api_key:
-                provider = "gemini"
+            elif self.llm_api_key:
+                if self.llm_api_key.startswith("AIza"):
+                    provider = "gemini"
+                elif self.llm_api_key.startswith("gsk_"):
+                    provider = "groq"
+                elif self.llm_api_key.startswith("xai-"):
+                    provider = "grok"
+                else:
+                    provider = "openai"
             else:
                 return ("deterministic", "", "deterministic-fallback", "")
+
+        if provider == "gemini":
+            key = self.gemini_api_key or self.llm_api_key
+            model = self.llm_model or self.gemini_model or "gemini-3.8-flash"
+            base = self.llm_base_url or "https://generativelanguage.googleapis.com/v1beta"
+            return ("gemini", key, model, base) if key else ("deterministic", "", "deterministic-fallback", "")
 
         if provider == "groq":
             key = self.llm_api_key or self.groq_api_key
@@ -164,12 +179,6 @@ class Settings(BaseSettings):
             model = self.llm_model or "gpt-4o-mini"
             base = self.llm_base_url or "https://api.openai.com/v1"
             return ("openai", key, model, base) if key else ("deterministic", "", "deterministic-fallback", "")
-
-        if provider == "gemini":
-            key = self.llm_api_key or self.gemini_api_key
-            model = self.llm_model or "gemini-2.0-flash"
-            base = self.llm_base_url or "https://generativelanguage.googleapis.com/v1beta"
-            return ("gemini", key, model, base) if key else ("deterministic", "", "deterministic-fallback", "")
 
         return ("deterministic", "", "deterministic-fallback", "")
 

@@ -75,7 +75,7 @@ async def list_conversations(
             owner_user_id=d["owner_user_id"],
             title=d["title"],
             category=IssueCategory(d.get("category", IssueCategory.UNKNOWN.value)),
-            urgency=Priority(d.get("urgency", Priority.P3.value)),
+            urgency=Priority(d["urgency"]) if d.get("urgency") else None,
             workflow_status=d.get("workflow_status", "new"),
             selected_specialist=d.get("selected_specialist"),
             ticket_id=d.get("ticket_id"),
@@ -101,7 +101,7 @@ async def create_conversation(
         "owner_user_id": current_user.user_id,
         "title": title,
         "category": IssueCategory.UNKNOWN.value,
-        "urgency": Priority.P3.value,
+        "urgency": None,
         "workflow_status": "new",
         "selected_specialist": None,
         "ticket_id": None,
@@ -202,20 +202,24 @@ async def send_message(
     )
 
     has_attachments = len(conv.get("attached_documents", [])) > 0
+    prior_user_msgs = [m.get("content", "") for m in conv.get("messages", []) if m.get("role") == "user"]
+    context_text = "\n".join(prior_user_msgs[-3:])
     state = run_copilot_turn(
         conversation_id=conversation_id,
         user=current_user,
         message=payload.message.strip(),
         has_attachments=has_attachments,
+        context_text=context_text,
     )
 
+    msg_urgency = Priority(state["urgency"]) if state.get("urgency") else None
     assistant_msg = ConversationMessage(
         message_id=f"MSG-{uuid.uuid4().hex[:10].upper()}",
         role="assistant",
         content=state.get("response_text", "I reviewed your request."),
         created_at=utc_now_iso(),
         category=IssueCategory(state.get("issue_category", IssueCategory.UNKNOWN.value)),
-        urgency=Priority(state.get("urgency", Priority.P3.value)),
+        urgency=msg_urgency,
         selected_specialist=state.get("selected_specialist"),
         activity_trace=state.get("activity_trace", []),
         sources=state.get("retrieved_evidence", []),
@@ -225,6 +229,9 @@ async def send_message(
         resolution_status=state.get("resolution_status"),
         escalation_reason=state.get("escalation_reason"),
         evidence_warning=state.get("evidence_warning"),
+        intent=state.get("intent"),
+        priority_reason=state.get("priority_reason"),
+        offline_mode=bool(state.get("offline_mode", False)),
     )
 
     new_title = conv["title"]
@@ -234,7 +241,7 @@ async def send_message(
     update_set = {
         "title": new_title,
         "category": state.get("issue_category", conv.get("category")),
-        "urgency": state.get("urgency", conv.get("urgency")),
+        "urgency": state.get("urgency") if state.get("urgency") is not None else conv.get("urgency"),
         "workflow_status": state.get("resolution_status", "active"),
         "selected_specialist": state.get("selected_specialist") or conv.get("selected_specialist"),
         "latest_sources": state.get("retrieved_evidence", []),

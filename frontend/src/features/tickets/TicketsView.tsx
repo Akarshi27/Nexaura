@@ -188,6 +188,7 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
                     <option value="hardware">Hardware</option>
                     <option value="software">Software</option>
                     <option value="identity_access">Identity & Access</option>
+                    <option value="security">Security</option>
                     <option value="knowledge_general">General IT</option>
                   </select>
                 </div>
@@ -240,6 +241,7 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
                 <option value="hardware">Hardware</option>
                 <option value="software">Software</option>
                 <option value="identity_access">Identity & Access</option>
+                <option value="security">Security</option>
                 <option value="knowledge_general">General IT</option>
                 <option value="unknown">Other</option>
               </select>
@@ -314,6 +316,11 @@ export function TicketsView({ user, mode, initialTicketId }: TicketsViewProps) {
                     <div className="composer-hint">
                       Queue: {selected.assigned_queue} | Owner: {selected.assigned_to_name || 'Unassigned'}
                     </div>
+                    {selected.priority_reason && (
+                      <div className="composer-hint" style={{ marginTop: 4 }}>
+                        <strong>Priority reason:</strong> {selected.priority_reason}
+                      </div>
+                    )}
                   </div>
 
                   <div>

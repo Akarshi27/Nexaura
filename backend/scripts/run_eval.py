@@ -48,7 +48,7 @@ def run_evaluation() -> dict:
                 ("Camera not detected in Teams on laptop-042", "hardware"),
                 ("Approved Northstar VPN application will not open", "software"),
                 ("Cannot access hr-portal", "identity_access"),
-                ("Order pizza for team lunch", "unknown"),
+                ("My laptop got hacked", "security"),
             ]
             for msg, expected_cat in routing_cases:
                 c = client.post("/api/conversations", json={}, headers=alex_h).json()

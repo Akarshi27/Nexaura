@@ -41,7 +41,7 @@ def test_routing_all_four_specialists_and_clarification_and_unknown(
     assert vague_resp.status_code == 200
     assert vague_resp.json()["workflow_status"] == "waiting_for_user"
 
-    # Out-of-scope request escalates cleanly without forcing a specialist
+    # Out-of-scope / off-topic request is politely refused without creating a ticket
     conv_oos = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
     oos_resp = client.post(
         f"/api/conversations/{conv_oos['conversation_id']}/messages",
@@ -49,8 +49,23 @@ def test_routing_all_four_specialists_and_clarification_and_unknown(
         headers=employee_alex_headers,
     )
     assert oos_resp.status_code == 200
-    assert oos_resp.json()["workflow_status"] == "escalated"
-    assert oos_resp.json()["ticket_id"] is not None
+    assert oos_resp.json()["workflow_status"] == "off_topic"
+    assert oos_resp.json()["ticket_id"] is None
+
+    # Greeting / smalltalk returns friendly reply with no ticket, retrieval, or priority badge
+    conv_hi = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    hi_resp = client.post(
+        f"/api/conversations/{conv_hi['conversation_id']}/messages",
+        json={"message": "hello what's your name"},
+        headers=employee_alex_headers,
+    )
+    assert hi_resp.status_code == 200
+    hi_data = hi_resp.json()
+    assert hi_data["ticket_id"] is None
+    assert hi_data["urgency"] is None
+    assert hi_data["messages"][-1]["sources"] == []
+    assert hi_data["messages"][-1]["diagnostics"] == []
+    assert "nexaura" in hi_data["messages"][-1]["content"].lower()
 
 
 def test_approval_tampering_expiry_replay_and_verified_execution(
@@ -175,7 +190,9 @@ def test_ticket_lifecycle_ownership_duplicates_and_transitions(
     employee_maya_headers: dict,
     engineer_headers: dict,
 ) -> None:
-    # Create ticket as Alex
+    # Create ticket as Alex tied to a conversation
+    conv = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    conv_id = conv["conversation_id"]
     create1 = client.post(
         "/api/tickets",
         json={
@@ -183,6 +200,7 @@ def test_ticket_lifecycle_ownership_duplicates_and_transitions(
             "description": "Microphone muted in Teams on laptop-042",
             "category": "hardware",
             "priority": "P3",
+            "conversation_id": conv_id,
         },
         headers=employee_alex_headers,
     )
@@ -190,20 +208,39 @@ def test_ticket_lifecycle_ownership_duplicates_and_transitions(
     tkt_id = create1.json()["ticket"]["ticket_id"]
     assert create1.json()["created_new"] is True
 
-    # Duplicate active ticket in same category merges instead of duplicating
+    # Duplicate active ticket in same conversation & same issue merges and upgrades priority
     create2 = client.post(
         "/api/tickets",
         json={
             "title": "Teams audio issue follow up",
-            "description": "Still happening after reboot",
+            "description": "Teams microphone still muted after reboot, urgent blocker",
             "category": "hardware",
-            "priority": "P3",
+            "priority": "P2",
+            "conversation_id": conv_id,
         },
         headers=employee_alex_headers,
     )
     assert create2.status_code == 200
     assert create2.json()["created_new"] is False
     assert create2.json()["ticket"]["ticket_id"] == tkt_id
+    assert create2.json()["ticket"]["priority"] == "P2"
+
+    # Different conversation or unrelated issue in same category must NOT merge
+    conv_other = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    create_other = client.post(
+        "/api/tickets",
+        json={
+            "title": "Printer jam on third floor",
+            "description": "Printer paper jam error",
+            "category": "hardware",
+            "priority": "P4",
+            "conversation_id": conv_other["conversation_id"],
+        },
+        headers=employee_alex_headers,
+    )
+    assert create_other.status_code == 200
+    assert create_other.json()["created_new"] is True
+    assert create_other.json()["ticket"]["ticket_id"] != tkt_id
 
     # Maya cannot view Alex's ticket
     assert client.get(f"/api/tickets/{tkt_id}", headers=employee_maya_headers).status_code == 403
@@ -294,3 +331,127 @@ def test_delete_conversation_and_priority_queue_ordering(
     queue = client.get("/api/tickets", headers=engineer_headers).json()
     ids = [t["ticket_id"] for t in queue]
     assert ids.index(t_p1) < ids.index(t_p4)
+
+
+def test_security_incident_containment_gemini_headers_and_no_invented_entities(
+    client: TestClient,
+    employee_alex_headers: dict,
+    admin_headers: dict,
+    monkeypatch,
+) -> None:
+    # 1. Security incident gets security category, P1/P2, immediate containment + ticket, and never merges
+    conv_sec = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    sec_resp = client.post(
+        f"/api/conversations/{conv_sec['conversation_id']}/messages",
+        json={"message": "My system got hacked and shows suspicious popups"},
+        headers=employee_alex_headers,
+    )
+    assert sec_resp.status_code == 200
+    sec_data = sec_resp.json()
+    assert sec_data["category"] == "security"
+    assert sec_data["urgency"] in {"P1", "P2"}
+    assert sec_data["workflow_status"] == "escalated"
+    assert sec_data["ticket_id"] is not None
+    sec_text = sec_data["messages"][-1]["content"].lower()
+    assert "disconnect" in sec_text
+    assert sec_data["ticket_id"].lower() in sec_text
+
+    # Second security report in same conversation creates a separate security ticket (never merged)
+    sec_resp2 = client.post(
+        f"/api/conversations/{conv_sec['conversation_id']}/messages",
+        json={"message": "Also I entered my password on a phishing link"},
+        headers=employee_alex_headers,
+    )
+    assert sec_resp2.status_code == 200
+    assert sec_resp2.json()["ticket_id"] != sec_data["ticket_id"]
+
+    tkt = client.get(f"/api/tickets/{sec_data['ticket_id']}", headers=admin_headers).json()
+    assert tkt["assigned_queue"] == "Security Operations"
+    assert tkt["priority_reason"]
+
+    # 2. Specialists do not invent Northstar VPN or laptop-042 when missing
+    conv_sw = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+    sw_resp = client.post(
+        f"/api/conversations/{conv_sw['conversation_id']}/messages",
+        json={"message": "My application crashes on startup every morning"},
+        headers=employee_alex_headers,
+    )
+    assert sw_resp.status_code == 200
+    sw_data = sw_resp.json()
+    assert sw_data["workflow_status"] == "waiting_for_user"
+    assert "northstar vpn" not in sw_data["messages"][-1]["content"].lower()
+    assert "laptop-042" not in sw_data["messages"][-1]["content"].lower()
+
+    # 3. Gemini adapter sends x-goog-api-key header (never in URL) and tracks error in System Status
+    from app.agents.llm import llm_adapter
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaFakeTestKeyForHeaderCheck123456")
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    get_settings.cache_clear()
+
+    captured = {}
+
+    class FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": '{"intent":"greeting","category":"unknown","priority":"P4","priority_reason":"Greeting","needs_human":false,"confidence":0.99}'
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    class FakeClient:
+        def __init__(self, timeout=20):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            captured["url"] = url
+            captured["headers"] = headers or {}
+            return FakeResp()
+
+    import httpx
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    try:
+        out, used_fb = llm_adapter.generate_text_with_meta(system_prompt="sys", user_prompt="hi")
+        assert out is not None
+        assert used_fb is False
+        assert "?key=" not in captured["url"]
+        assert "gemini-3.8-flash" in captured["url"]
+        assert captured["headers"].get("x-goog-api-key") == "AIzaFakeTestKeyForHeaderCheck123456"
+
+        # Simulate forced failure -> offline_mode=True and System Status exposes error
+        set_force_llm_failure(True)
+        conv_err = client.post("/api/conversations", json={}, headers=employee_alex_headers).json()
+        err_turn = client.post(
+            f"/api/conversations/{conv_err['conversation_id']}/messages",
+            json={"message": "hello"},
+            headers=employee_alex_headers,
+        ).json()
+        assert err_turn["messages"][-1]["offline_mode"] is True
+
+        status = client.get("/api/admin/system-status", headers=admin_headers).json()
+        assert status["llm_provider"] == "gemini"
+        assert status["llm_model"] == "gemini-3.8-flash"
+        assert status["llm_last_error"] is not None
+    finally:
+        set_force_llm_failure(False)
+        get_settings.cache_clear()

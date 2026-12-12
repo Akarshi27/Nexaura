@@ -22,8 +22,19 @@ class IssueCategory(str, Enum):
     HARDWARE = "hardware"
     SOFTWARE = "software"
     IDENTITY_ACCESS = "identity_access"
+    SECURITY = "security"
     KNOWLEDGE_GENERAL = "knowledge_general"
     UNKNOWN = "unknown"
+
+
+class IntentType(str, Enum):
+    GREETING = "greeting"
+    SMALLTALK = "smalltalk"
+    IT_ISSUE = "it_issue"
+    IT_QUESTION = "it_question"
+    HUMAN_REQUEST = "human_request"
+    OFF_TOPIC = "off_topic"
+    MALICIOUS = "malicious"
 
 
 class Priority(str, Enum):
@@ -172,6 +183,9 @@ class ConversationMessage(BaseModel):
     resolution_status: Optional[str] = None
     escalation_reason: Optional[str] = None
     evidence_warning: Optional[str] = None
+    intent: Optional[str] = None
+    priority_reason: Optional[str] = None
+    offline_mode: bool = False
     attachments: List[Dict[str, Any]] = Field(default_factory=list)
 
 
@@ -188,7 +202,7 @@ class ConversationSummary(BaseModel):
     owner_user_id: str
     title: str
     category: IssueCategory = IssueCategory.UNKNOWN
-    urgency: Priority = Priority.P3
+    urgency: Optional[Priority] = None
     workflow_status: str = "new"
     selected_specialist: Optional[str] = None
     ticket_id: Optional[str] = None
@@ -246,6 +260,7 @@ class TicketModel(BaseModel):
     description: str
     category: IssueCategory
     priority: Priority
+    priority_reason: Optional[str] = None
     status: TicketStatus = TicketStatus.OPEN
     requester_id: str
     requester_name: str
@@ -270,6 +285,7 @@ class TicketCreateRequest(BaseModel):
     description: str = Field(..., min_length=5, max_length=4000)
     category: IssueCategory = IssueCategory.UNKNOWN
     priority: Priority = Priority.P3
+    priority_reason: Optional[str] = None
     conversation_id: Optional[str] = None
     force_new: bool = False
 

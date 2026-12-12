@@ -34,10 +34,12 @@ services:
       - key: JWT_ACCESS_TOKEN_EXPIRE_MINUTES
         value: "480"
       - key: LLM_PROVIDER
-        value: auto
-      - key: GROQ_API_KEY
-        sync: false
+        value: gemini
+      - key: LLM_MODEL
+        value: gemini-3.8-flash
       - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
         sync: false
       - key: OPENAI_API_KEY
         sync: false
@@ -50,7 +52,7 @@ services:
       - key: EMBEDDING_PROVIDER
         value: local_deterministic
       - key: EMBEDDING_MODEL
-        value: all-MiniLM-L6-v2
+        value: gemini-embedding-2
       - key: RAG_CHUNK_SIZE
         value: "700"
       - key: RAG_CHUNK_OVERLAP
