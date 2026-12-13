@@ -292,9 +292,15 @@ async def list_demo_accounts() -> List[DemoAccountHint]:
 
 
 @router.post("/demo-accounts/reveal", response_model=DemoRevealResponse)
-async def reveal_demo_account_password(payload: DemoRevealRequest) -> DemoRevealResponse:
-    """Reveal a specific local dev demo password and ID number only after validating the env PIN."""
+async def reveal_demo_account_password(payload: DemoRevealRequest, request: Request) -> DemoRevealResponse:
+    """Reveal a specific demo password and ID number only after validating the configured PIN."""
     settings = get_settings()
+    client_ip = request.client.host if request.client else "unknown"
+    try:
+        check_rate_limit("demo_reveal", client_ip, settings.login_rate_limit_per_minute)
+    except AppError:
+        record_audit_event("guardrail.rate_limited", outcome="blocked", details={"limit": "demo_reveal", "ip": client_ip})
+        raise
     expected_pin = settings.dev_demo_reveal_pin.strip()
     if not settings.demo_hints_enabled or not expected_pin:
         raise AppError(404, "NOT_FOUND", "Demo account hints are disabled.")

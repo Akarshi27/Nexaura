@@ -44,15 +44,28 @@ def test_production_settings_validation_rejects_unsafe_defaults() -> None:
     assert valid.should_seed_demo_users is False
     assert valid.cors_origin_list == ["https://nexaura-app.vercel.app"]
 
+    demo_no_pin = Settings(
+        app_env="production",
+        jwt_secret_key="a-very-strong-production-secret-key-2026",
+        mongodb_uri="mongodb+srv://user:pass@cluster0.example.mongodb.net/?retryWrites=true&w=majority",
+        allow_demo_login_hints=True,
+        dev_demo_reveal_pin="",
+        seed_demo_users=True,
+    )
+    demo_no_pin.validate_production_settings()
+    assert demo_no_pin.demo_hints_enabled is False
+    assert demo_no_pin.should_seed_demo_users is True
+
     demo_enabled = Settings(
         app_env="production",
         jwt_secret_key="a-very-strong-production-secret-key-2026",
         mongodb_uri="mongodb+srv://user:pass@cluster0.example.mongodb.net/?retryWrites=true&w=majority",
         allow_demo_login_hints=True,
+        dev_demo_reveal_pin="9942",
         seed_demo_users=True,
     )
     demo_enabled.validate_production_settings()
-    assert demo_enabled.demo_hints_enabled is False
+    assert demo_enabled.demo_hints_enabled is True
     assert demo_enabled.should_seed_demo_users is True
 
 
@@ -86,16 +99,28 @@ def test_production_disables_demo_hints_and_allows_exact_cors_origin(
         )
         assert reveal_resp.status_code == 404
 
-        # Even if ALLOW_DEMO_LOGIN_HINTS=true, production ALWAYS returns 404 for demo endpoints
+        # Without DEV_DEMO_REVEAL_PIN, ALLOW_DEMO_LOGIN_HINTS=true still returns 404
         monkeypatch.setenv("ALLOW_DEMO_LOGIN_HINTS", "true")
+        monkeypatch.setenv("DEV_DEMO_REVEAL_PIN", "")
+        get_settings.cache_clear()
+        demo_no_pin = client.get("/api/auth/demo-accounts")
+        assert demo_no_pin.status_code == 404
+        reveal_no_pin = client.post(
+            "/api/auth/demo-accounts/reveal",
+            json={"email": "alex.rivera@northstar.example", "pin": "9942"},
+        )
+        assert reveal_no_pin.status_code == 404
+
+        # When both ALLOW_DEMO_LOGIN_HINTS=true and DEV_DEMO_REVEAL_PIN are set, opt-in demo showcase works
+        monkeypatch.setenv("DEV_DEMO_REVEAL_PIN", "9942")
         get_settings.cache_clear()
         demo_on = client.get("/api/auth/demo-accounts")
-        assert demo_on.status_code == 404
+        assert demo_on.status_code == 200
         reveal_on = client.post(
             "/api/auth/demo-accounts/reveal",
-            json={"email": "alex.rivera@northstar.example", "pin": get_settings().dev_demo_reveal_pin or "9942"},
+            json={"email": "alex.rivera@northstar.example", "pin": "9942"},
         )
-        assert reveal_on.status_code == 404
+        assert reveal_on.status_code == 200
 
         # CORS preflight should allow the configured Vercel origin (trailing slash stripped)
         preflight = client.options(
