@@ -171,6 +171,7 @@ def test_database_unavailable_returns_degraded_health_and_503(monkeypatch: pytes
 def test_ephemeral_disk_recovery_via_gridfs_and_chroma_reconciliation(
     client: TestClient,
     employee_alex_headers: dict,
+    test_env_setup: dict,
 ) -> None:
     # Upload a private conversation document
     conv = client.post("/api/conversations", json={"title": "Ephemeral disk test"}, headers=employee_alex_headers).json()
@@ -212,4 +213,5 @@ def test_ephemeral_disk_recovery_via_gridfs_and_chroma_reconciliation(
         assert dl.status_code == 200
         assert unique_phrase.encode("utf-8") in dl.content
     finally:
+        set_chroma_path_override(test_env_setup["temp_dir"] / "chroma")
         shutil.rmtree(wiped_chroma, ignore_errors=True)
