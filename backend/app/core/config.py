@@ -134,7 +134,7 @@ class Settings(BaseSettings):
 
     @property
     def demo_hints_enabled(self) -> bool:
-        return (not self.is_production) and self.allow_demo_login_hints
+        return self.allow_demo_login_hints and bool(self.dev_demo_reveal_pin.strip())
 
     @property
     def cors_origin_list(self) -> List[str]:

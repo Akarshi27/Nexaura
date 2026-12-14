@@ -6,7 +6,6 @@ from fastapi.testclient import TestClient
 
 from app.agents.llm import set_force_llm_failure
 from app.core.database import get_db
-from app.tools.base import SIM_STATE
 
 
 def test_routing_all_four_specialists_and_clarification_and_unknown(
