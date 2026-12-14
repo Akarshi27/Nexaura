@@ -19,6 +19,7 @@ from app.security.guardrails import reset_rate_limits
 from app.tools.base import SIM_STATE
 
 TEST_DEMO_ENV = {
+    "LANGUAGE_DETECTION_MODE": "heuristic_only",
     "DEV_DEMO_REVEAL_PIN": "9942",
     "SUPER_ADMIN_EMAIL": "",
     "SUPER_ADMIN_PASSWORD": "",

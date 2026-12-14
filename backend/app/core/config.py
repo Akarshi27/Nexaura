@@ -57,6 +57,7 @@ class Settings(BaseSettings):
         "gemini-3.5-flash,gemini-2.5-flash-lite"
     )
     gemini_embedding_model: str = "gemini-embedding-2"
+    language_detection_mode: str = "llm_first"  # "llm_first" or "heuristic_only"
     llm_timeout_seconds: int = Field(default=30, ge=1, le=120)
     llm_max_retries: int = Field(default=1, ge=0, le=3)
 

@@ -137,6 +137,12 @@ export interface ConversationMessage {
   intent?: string | null;
   priority_reason?: string | null;
   offline_mode?: boolean;
+  detected_language?: string | null;
+  detected_language_name?: string | null;
+  language_confidence?: number | null;
+  language_detection_source?: string | null;
+  language_status?: 'detected' | 'fallback' | 'failed' | null;
+  language_fallback?: boolean;
   feedback_rating?: 'up' | 'down' | null;
   feedback_comment?: string | null;
 }
@@ -160,6 +166,10 @@ export interface ConversationSummary {
   workflow_status: string;
   selected_specialist?: string | null;
   ticket_id?: string | null;
+  detected_language?: string | null;
+  detected_language_name?: string | null;
+  language_status?: 'detected' | 'fallback' | 'failed' | null;
+  language_fallback?: boolean;
   created_at: string;
   updated_at: string;
 }

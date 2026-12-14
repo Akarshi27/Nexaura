@@ -212,6 +212,12 @@ class ConversationMessage(BaseModel):
     intent: Optional[str] = None
     priority_reason: Optional[str] = None
     offline_mode: bool = False
+    detected_language: Optional[str] = None
+    detected_language_name: Optional[str] = None
+    language_confidence: Optional[float] = None
+    language_detection_source: Optional[str] = None
+    language_status: Optional[str] = None
+    language_fallback: bool = False
     feedback_rating: Optional[str] = None  # up, down
     feedback_comment: Optional[str] = None
     attachments: List[Dict[str, Any]] = Field(default_factory=list)
@@ -234,6 +240,10 @@ class ConversationSummary(BaseModel):
     workflow_status: str = "new"
     selected_specialist: Optional[str] = None
     ticket_id: Optional[str] = None
+    detected_language: Optional[str] = None
+    detected_language_name: Optional[str] = None
+    language_status: Optional[str] = None
+    language_fallback: bool = False
     created_at: str
     updated_at: str
 

@@ -382,6 +382,15 @@ export function SupportChatView({
                 <span>{conversation.workflow_status.replace(/_/g, ' ')}</span>
                 <span className="kv-key">Specialist</span>
                 <span>{conversation.selected_specialist || 'Pending triage'}</span>
+                <span className="kv-key">Language</span>
+                <span>
+                  {conversation.detected_language_name || conversation.detected_language || 'English'}
+                  {conversation.language_status === 'failed'
+                    ? ' (detection unavailable)'
+                    : conversation.language_status === 'fallback' || conversation.language_fallback
+                      ? ' (fallback)'
+                      : ''}
+                </span>
               </div>
             </div>
 
@@ -511,6 +520,22 @@ function MessageItem({ msg, user, decidingId, onDecision, onConfirmResolved, onF
                   <span className="badge">{msg.category.replace('_', ' ')}</span>
                 )}
                 {msg.urgency && <span className="badge tabular">{msg.urgency}</span>}
+                {msg.language_status === 'failed' ? (
+                  <span className="badge badge-warning" title="Language detection unavailable">
+                    Language detection unavailable, replying in English
+                  </span>
+                ) : msg.language_status === 'fallback' || (!msg.language_status && msg.language_fallback) ? (
+                  <span className="badge" title="Language signal was unclear or low confidence">
+                    Language unclear, replying in {msg.detected_language_name || msg.detected_language || 'English'}
+                  </span>
+                ) : (
+                  msg.detected_language &&
+                  msg.detected_language !== 'en' && (
+                    <span className="badge badge-blue" title="Response aligned to user input language">
+                      {msg.detected_language_name || msg.detected_language.toUpperCase()}
+                    </span>
+                  )
+                )}
                 {msg.offline_mode && user.role !== 'employee' && (
                   <span className="badge badge-warning">Offline mode</span>
                 )}

@@ -252,4 +252,64 @@ describe('NEXAURA UI components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Create KB doc/i }));
     expect(onGapClick).toHaveBeenCalledWith('Linux VPN certificate trust error');
   });
+
+  it('renders detected, fallback, and failed language badges alongside trace and citations in chat', () => {
+    const multilingualConv: ConversationDetail = {
+      ...demoConversation,
+      detected_language: 'es',
+      detected_language_name: 'Spanish',
+      language_status: 'fallback',
+      language_fallback: true,
+      messages: [
+        demoConversation.messages[0],
+        {
+          ...demoConversation.messages[1],
+          message_id: 'M2-DET',
+          detected_language: 'es',
+          detected_language_name: 'Spanish',
+          language_status: 'detected',
+          language_fallback: false,
+          activity_trace: [
+            { step: 'language_detection', label: 'Detected Spanish (es, llm, 0.96)', status: 'completed' },
+            { step: 'retrieve', label: 'Searched IT knowledge (1 source matched)', status: 'completed' },
+          ],
+        },
+        {
+          ...demoConversation.messages[1],
+          message_id: 'M2-FB',
+          detected_language: 'es',
+          detected_language_name: 'Spanish',
+          language_status: 'fallback',
+          language_fallback: true,
+        },
+        {
+          ...demoConversation.messages[1],
+          message_id: 'M2-FAIL',
+          detected_language: 'en',
+          detected_language_name: 'English',
+          language_status: 'failed',
+          language_fallback: true,
+        },
+      ],
+    };
+
+    render(
+      <SupportChatView
+        user={demoUser}
+        conversation={multilingualConv}
+        onConversationUpdated={vi.fn()}
+        onStartNewWithPrompt={vi.fn()}
+        onOpenTicket={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Spanish')).toBeTruthy();
+    expect(screen.getByText('Language unclear, replying in Spanish')).toBeTruthy();
+    expect(screen.getByText('Language detection unavailable, replying in English')).toBeTruthy();
+    expect(screen.getByText(/Detected Spanish \(es, llm, 0\.96\)/i)).toBeTruthy();
+    expect(screen.getAllByText(/Retrieved Evidence \(1\)/i).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Context/i }));
+    expect(screen.getByText('Spanish (fallback)')).toBeTruthy();
+  });
 });

@@ -87,6 +87,10 @@ async def list_conversations(
             workflow_status=d.get("workflow_status", "new"),
             selected_specialist=d.get("selected_specialist"),
             ticket_id=d.get("ticket_id"),
+            detected_language=d.get("detected_language"),
+            detected_language_name=d.get("detected_language_name"),
+            language_status=d.get("language_status"),
+            language_fallback=bool(d.get("language_fallback", False)),
             created_at=d["created_at"],
             updated_at=d["updated_at"],
         )
@@ -265,6 +269,7 @@ async def send_message(
         screenshot_context=screenshot_context,
         prior_urgency=conv.get("urgency"),
         prior_category=conv.get("category"),
+        prior_language=conv.get("detected_language"),
         sensitive_detected=had_secrets,
     )
 
@@ -288,6 +293,12 @@ async def send_message(
         intent=state.get("intent"),
         priority_reason=state.get("priority_reason"),
         offline_mode=bool(state.get("offline_mode", False)),
+        detected_language=state.get("detected_language"),
+        detected_language_name=state.get("detected_language_name"),
+        language_confidence=state.get("language_confidence"),
+        language_detection_source=state.get("language_detection_source"),
+        language_status=state.get("language_status"),
+        language_fallback=bool(state.get("language_fallback", False)),
     )
 
     new_title = conv["title"]
@@ -303,6 +314,10 @@ async def send_message(
         "latest_sources": state.get("retrieved_evidence", []),
         "latest_diagnostics": state.get("diagnostics", []),
         "active_approval": state.get("approval_request"),
+        "detected_language": state.get("detected_language") or conv.get("detected_language"),
+        "detected_language_name": state.get("detected_language_name") or conv.get("detected_language_name"),
+        "language_status": state.get("language_status") or conv.get("language_status"),
+        "language_fallback": bool(state.get("language_fallback", False)),
         "updated_at": utc_now_iso(),
     }
     if state.get("ticket_id"):
